@@ -6,6 +6,8 @@ from collections.abc import Collection
 from fastapi import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from first_light.constants import BUSY_RETRY_SECONDS, MAX_WAITING_COMPUTATIONS
+from first_light.web.errors import too_many_requests
 from first_light.web.routes import routed_path
 
 
@@ -16,9 +18,11 @@ class InFlightLimit:
     response is ready for the server, not only while it is computed: a
     large response stays in memory while it is encoded and compressed,
     so bounding the computation alone lets finished responses pile up.
-    Requests beyond the limit wait their turn. A request whose body is
-    refused or cut short takes no slot, since the app only answers its
-    error.
+    Requests beyond the limit wait their turn, at most
+    ``MAX_WAITING_COMPUTATIONS`` of them: the next is answered with a
+    429 at once, so that no caller waits behind a long queue. A request
+    whose body is refused or cut short takes no slot, since the app only
+    answers its error.
 
     Sending is not covered: the server holds a response its caller has
     yet to read, outside this limit.
@@ -30,6 +34,8 @@ class InFlightLimit:
         self.app = app
         self.paths = paths
         self.limit = limit
+        # Requests that hold a slot or wait for one.
+        self._admitted = 0
         self._slots: asyncio.Semaphore | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -90,6 +96,13 @@ class InFlightLimit:
             await self.app(scope, replay, send)
             return
 
+        if self._admitted >= self.limit + MAX_WAITING_COMPUTATIONS:
+            # The rate limiter outside does not count this answer
+            # against the caller, as it counts no error.
+            busy = too_many_requests("Server busy.", BUSY_RETRY_SECONDS)
+            await busy(scope, receive, send)
+            return
+
         # The last part of the body is kept back until the app has
         # returned and its slot is free. Starlette's function middleware
         # outside (the rate limiter and the access log, see app.py) does
@@ -113,10 +126,12 @@ class InFlightLimit:
             else:
                 await send(message)
 
+        self._admitted += 1
         try:
             async with self._slots_for_running_loop():
                 await self.app(scope, replay, send_all_but_last)
         finally:
+            self._admitted -= 1
             # Also for an app that fails after its response, whose caller
             # would have had the whole of it without this.
             for message in kept_back:

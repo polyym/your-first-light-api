@@ -13,6 +13,7 @@ from tools.updaters.stars.merge import (
     dedup_by_name,
     merge_catalogues,
     remove_beyond,
+    remove_unconfirmed,
     same_star,
     share_system_distances,
 )
@@ -597,6 +598,62 @@ def test_designation_at_a_curated_stars_place_is_removed(make_star):
     assert [s["name"] for s in stars] == ["HIP 2", "Vega", "Sirius B"]
 
 
+def test_gaia_row_far_from_a_curated_star_is_another_star(make_star):
+    """LP 890-8, 478 arcsec from the curated LP 890-9 and 6.6 ly nearer.
+
+    The pair is inside the wide window and its distance tolerance,
+    which are there for the Gliese catalogue's coarse positions, not
+    for a Gaia position.
+    """
+    curated = make_star(
+        "LP 890-9", 105.4409, 64.1298, -28.3147, sp="M6V", mag=18.12
+    )
+    neighbour = make_star(
+        "Gaia DR3 4886256062115710592",
+        98.8293,
+        63.9841,
+        -28.2808,
+        source="gaia",
+        pos_source="gaia",
+        sp="M (est)",
+        mag=13.48,
+    )
+    stars = [neighbour, curated]
+
+    assert same_star(neighbour, curated)
+    assert dedup_by_coordinates(stars, [curated]) == 0
+    assert stars == [neighbour, curated]
+
+
+def test_row_near_a_curated_star_at_a_like_distance_is_its_duplicate(make_star):
+    """A Gaia row 20 arcsec away, and a Gliese row 100 arcsec away.
+
+    A curated position can be a few arcseconds off, and a Gliese
+    position far more.
+    """
+    curated = make_star("LP 890-9", 105.4409, 64.1298, -28.3147)
+    by_gaia = make_star(
+        "Gaia DR3 1",
+        105.0,
+        64.1298,
+        -28.3147 + 20 / 3600,
+        source="gaia",
+        pos_source="gaia",
+    )
+    by_gliese = make_star(
+        "NN 1",
+        105.0,
+        64.1298,
+        -28.3147 + 100 / 3600,
+        source="gliese",
+        pos_source="gliese",
+    )
+    stars = [by_gaia, by_gliese, curated]
+
+    assert dedup_by_coordinates(stars, [curated]) == 2
+    assert stars == [curated]
+
+
 def test_repeated_name_keeps_the_first_unless_only_the_second_has_a_hip(
     make_star,
 ):
@@ -1151,6 +1208,50 @@ def test_entries_beyond_the_radius_are_removed(make_star):
     ]
     assert remove_beyond(stars, 160) == 1
     assert [s["name"] for s in stars] == ["HIP 1"]
+
+
+def test_weak_gliese_parallax_that_stands_alone_is_removed(make_star):
+    """Mirach: 67 ly by its Gliese parallax, 197 by HIPPARCOS."""
+    stars = [
+        _with(
+            make_star("Gl 53.3", 66.9725, 17.4324, 35.6204, source="gliese"),
+            weak_parallax=True,
+        ),
+        make_star("Gl 699", 5.9812, 269.4521, 4.6934, source="gliese"),
+    ]
+    assert remove_unconfirmed(stars) == 1
+    assert [s["name"] for s in stars] == ["Gl 699"]
+
+
+def test_weak_gliese_parallax_that_gaia_confirms_stays(make_star):
+    gliese = _with(
+        make_star(
+            "Gl 9", 20.0, 10.0, 10.0, source="gliese", pos_source="gliese"
+        ),
+        weak_parallax=True,
+    )
+    gaia = make_star(
+        "Gaia DR3 1", 21.0, 10.0, 10.0, source="gaia", pos_source="gaia"
+    )
+    stars = merge_catalogues([gliese], [gaia])
+    assert remove_unconfirmed(stars) == 0
+    assert [(s["name"], s["distance_ly"]) for s in stars] == [("Gl 9", 21.0)]
+
+
+def test_weak_gliese_component_with_its_system_s_distance_stays(make_star):
+    primary = _with(
+        make_star("HIP 1", 30.0, 10.0, 10.0, source="hipparcos"),
+        gliese_system="Gl 9",
+    )
+    component = _with(
+        make_star("Gl 9 B", 25.0, 10.0, 10.01, source="gliese"),
+        gliese_system="Gl 9",
+        weak_parallax=True,
+    )
+    stars = [primary, component]
+    share_system_distances(stars)
+    assert remove_unconfirmed(stars) == 0
+    assert component["distance_ly"] == 30.0
 
 
 @pytest.mark.parametrize(

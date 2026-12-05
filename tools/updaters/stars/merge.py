@@ -4,7 +4,7 @@ Cross-catalogue matching has three tiers.
 
 Tier 1 (same position): entries from different catalogues within
 COINCIDENT_SEP_ARCSEC of each other are the same star however much
-their distances disagree. With some 55,000 stars on the whole sky,
+their distances disagree. With some 51,000 stars on the whole sky,
 chance alignments this close are expected well under once, while
 Gliese photometric parallaxes and faint HIPPARCOS parallaxes routinely
 disagree with Gaia by 10 to 80 per cent, so a distance test at this
@@ -98,7 +98,10 @@ MERGE_MAX_MAG_DIFF = 5.0
 LIKE_MAG_DIFF = 0.5
 
 # Two entries with the same common name are one star unless the
-# catalogues put them this far apart.
+# catalogues put them this far apart. The merge only considers pairs
+# whose declinations are within MERGE_MAX_SEP_DEG of each other (see
+# _candidate_pairs), so the limit is reached along right ascension
+# alone.
 SAME_NAME_MAX_SEP_DEG = 5.0
 
 # Relative reliability of each source's parallaxes. A merged entry takes
@@ -429,6 +432,29 @@ def share_system_distances(stars: list[Star]) -> int:
     return changed
 
 
+def remove_unconfirmed(stars: list[Star]) -> int:
+    """Drops Gliese rows of weak parallax that stand alone, in place.
+
+    A row marked ``_weak_parallax`` (see ``gliese.fetch_gliese``) goes
+    when its distance is still the Gliese catalogue's own: it joined
+    no HIPPARCOS or Gaia row and took no system's measured distance.
+    Works after ``share_system_distances``.
+
+    Returns:
+        The number of entries dropped.
+    """
+    before = len(stars)
+    stars[:] = [
+        s
+        for s in stars
+        if not (
+            s.get("_weak_parallax")
+            and _distance_quality(s) == SOURCE_QUALITY["gliese"]
+        )
+    ]
+    return before - len(stars)
+
+
 def remove_beyond(stars: list[Star], max_dist_ly: float) -> int:
     """Drops the entries further away than ``max_dist_ly``, in place.
 
@@ -471,9 +497,14 @@ def dedup_by_coordinates(stars: list[Star], authoritative: list[Star]) -> int:
 
     After the extra stars go in, Gaia or Gliese entries for the same
     stars may remain under their designations. These are found with
-    ``same_star``; curated entries carry no position source, so the
-    wide distance-checked window applies to them and still catches a
-    duplicate when the curated position is a few arcseconds off.
+    ``same_star``. Curated entries carry no position source, so it
+    gives them the wide distance-checked window, which a Gliese
+    position needs. An entry whose position is HIPPARCOS or Gaia
+    astrometry is a duplicate only within
+    ``GLIESE_COINCIDENT_SEP_ARCSEC`` of the curated star, which covers
+    a curated position a few arcseconds off. Further away it is
+    another star at a like distance: LP 890-8 lies 478 arcsec from the
+    curated LP 890-9 and 6 per cent nearer.
 
     Returns:
         The number of entries removed.
@@ -486,7 +517,13 @@ def dedup_by_coordinates(stars: list[Star], authoritative: list[Star]) -> int:
         for auth in authoritative:
             if auth.get("ra_deg") is None or s.get("ra_deg") is None:
                 continue
-            if same_star(s, auth):
+            if same_star(s, auth) and (
+                not has_precise_position(s)
+                or angular_sep_deg(
+                    s["ra_deg"], s["dec_deg"], auth["ra_deg"], auth["dec_deg"]
+                )
+                < GLIESE_COINCIDENT_SEP_ARCSEC / ARCSEC_PER_DEG
+            ):
                 to_remove.append(i)
                 break
     for i in sorted(set(to_remove), reverse=True):

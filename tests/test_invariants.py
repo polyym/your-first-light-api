@@ -15,10 +15,12 @@ from first_light.web import rate_limit
 BIG_ENDIAN = "/v1/big-endian-first-light"
 # The largest whole number a JavaScript client reads without rounding.
 MAX_SAFE_INTEGER = 2**53 - 1
+# The largest whole number a signed 32-bit integer holds.
+MAX_INT32 = 2**31 - 1
 # A date after 9999 is written with a five-digit year.
 DATE = re.compile(r"\d{4,5}-\d{2}-\d{2}")
 DATE_FIELDS = ("birthday", "as_of", "next_solar_eclipse", "next_lunar_eclipse")
-# On either side of UTC's backward steps, a leap second, the catalogue of
+# On either side of UTC's forward steps, a leap second, the catalogue of
 # eclipses and the calendar.
 AS_OF_STEPS = (
     "1961-08-01",
@@ -65,6 +67,19 @@ def _leaves(value: object, key: str = "") -> Iterator[tuple[str, object]]:
             yield from _leaves(inner, key)
     else:
         yield key, value
+
+
+def _int64_fields(client: TestClient) -> set[str]:
+    """Names the fields /openapi.json declares as 64-bit integers."""
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    return {
+        name
+        for schema in schemas.values()
+        for name, field in schema.get("properties", {}).items()
+        # An optional field holds its type in a branch of anyOf.
+        for branch in field.get("anyOf", [field])
+        if branch.get("format") == "int64"
+    }
 
 
 @pytest.mark.parametrize(
@@ -162,3 +177,19 @@ def test_extreme_lifetimes_give_numbers_and_dates_any_client_can_read(
             assert abs(value) <= MAX_SAFE_INTEGER, key
         elif key in DATE_FIELDS or key.endswith("_date"):
             assert isinstance(value, str) and DATE.fullmatch(value), key
+
+
+def test_integers_that_pass_32_bits_are_declared_int64(
+    client: TestClient,
+) -> None:
+    """The longest lifetime gives every count its largest value."""
+    body = _answer(
+        client, birthday="0001-01-01", as_of="9999-12-31", star_limit=1
+    )
+    wide = {
+        key
+        for key, value in _leaves(body)
+        if isinstance(value, int) and value > MAX_INT32
+    }
+
+    assert wide == _int64_fields(client)

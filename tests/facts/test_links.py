@@ -21,16 +21,39 @@ FRONT_PAGE = "https://apod.nasa.gov/apod/astropix.html"
             id="first-day",
         ),
         pytest.param(
+            date(1995, 6, 17), FRONT_PAGE, id="first-day-with-no-picture"
+        ),
+        pytest.param(
+            date(1995, 6, 19), FRONT_PAGE, id="last-day-with-no-picture"
+        ),
+        pytest.param(
+            date(1995, 6, 20),
+            "https://apod.nasa.gov/apod/ap950620.html",
+            id="second-day",
+        ),
+        pytest.param(
             date(2000, 1, 1),
             "https://apod.nasa.gov/apod/ap000101.html",
             id="year-2000",
         ),
         pytest.param(
-            date(2095, 6, 15),
-            "https://apod.nasa.gov/apod/ap950615.html",
-            id="last-nameable-day",
+            date(2026, 7, 21),
+            "https://apod.nasa.gov/apod/ap260721.html",
+            id="last-named-day",
         ),
-        pytest.param(date(2095, 6, 16), FRONT_PAGE, id="name-taken-by-1995"),
+        pytest.param(
+            date(2026, 7, 22),
+            "https://science.nasa.gov/apod/?date=2026-07-22",
+            id="first-lookup-day",
+        ),
+        pytest.param(
+            date(2095, 6, 15),
+            "https://science.nasa.gov/apod/?date=2095-06-15",
+            id="last-lookup-day",
+        ),
+        pytest.param(
+            date(2095, 6, 16), FRONT_PAGE, id="lookup-would-give-1995"
+        ),
     ],
 )
 def test_apod_url_for_the_day_or_front_page(day, expected):

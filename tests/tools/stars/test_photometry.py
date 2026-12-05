@@ -2,11 +2,18 @@
 
 import pytest
 
-from first_light.facts.stars import GIANT_TYPE, classify_spectral
+from first_light.facts.stars import (
+    GIANT_TYPE,
+    SPECTRAL_CLASSES,
+    classify_spectral,
+)
+from first_light.facts.stars import SUBDWARF_PREFIXES as API_SUBDWARF_PREFIXES
 from tools.updaters.stars.merge import merge_catalogues
 from tools.updaters.stars.photometry import (
+    CLASS_LETTERS,
     GIANT_LUMINOSITY_TYPE,
     MISSING_MAGNITUDE,
+    SUBDWARF_PREFIXES,
     SpectralTypeFixes,
     absolute_magnitude,
     contradicts_magnitude,
@@ -74,30 +81,22 @@ def test_m_colour_far_brighter_than_an_m_dwarf_gives_no_estimate():
     assert estimate_spectral_class(2.0, 3.0, 100.0) == ""
 
 
-def test_red_row_too_faint_for_a_red_dwarf_needs_a_strong_parallax():
-    """Gaia DR3 4752399493622045696: BP-RP 4.873, G 18.573, 15.8771 ly.
-
-    By hand its absolute G is 20.14, past M9.5V's 16.40, so it is no
-    red dwarf; with no parallax given, it is no brown dwarf either.
-    """
-    assert estimate_spectral_class(4.873, 18.573, 15.8771) == ""
-
-
 @pytest.mark.parametrize(
     ("bp_rp", "gmag", "dist_ly", "parallax_snr"),
     [
         (4.873, 18.573, 15.8771, 1106.0),
         (3.51, 20.01, 17.0018, 458.0),
-        (1.98, 20.44, 18.7419, 92.0),
+        (1.90, 20.66, 130.6319, 20.0),
     ],
-    ids=["g-18.6", "g-20.0-past-the-colour-limit", "bluest-red-row"],
+    ids=["g-18.6", "g-20.0-past-the-colour-limit", "bluest-row-of-type-l"],
 )
 def test_red_row_far_fainter_than_any_red_dwarf_is_a_brown_dwarf(
     bp_rp, gmag, dist_ly, parallax_snr
 ):
-    """Gaia DR3 4752399493622045696, 5278042880077383040, 6305165514134625024.
+    """Gaia DR3 4752399493622045696, 5278042880077383040, 120793859256662144.
 
-    Absolute G 20.14, 21.42 and 21.64, all well past M9.5V's 16.40.
+    Absolute G 20.14, 21.42 and 17.65, all past M9.5V's 16.40. The
+    third, of type L3.5V, has a parallax of 20 standard errors.
     """
     assert (
         estimate_spectral_class(bp_rp, gmag, dist_ly, parallax_snr) == "L (est)"
@@ -109,10 +108,8 @@ def test_red_row_far_fainter_than_any_red_dwarf_is_a_brown_dwarf(
     [
         (3.5, 16.39, 100.0, "M (est)"),
         (3.5, 16.41, 100.0, "L (est)"),
-        (3.5, 16.41, 49.9, ""),
-        (3.5, 20.0, 49.9, ""),
-        (3.5, 20.0, 50.0, "L (est)"),
-        (3.5, 20.0, None, ""),
+        (3.5, 16.41, 49.9, "L (est)"),
+        (3.5, 20.0, None, "L (est)"),
         (1.83, 19.0, 100.0, ""),
         (1.84, 19.0, 100.0, "L (est)"),
     ],
@@ -120,14 +117,12 @@ def test_red_row_far_fainter_than_any_red_dwarf_is_a_brown_dwarf(
         "faintest-red-dwarf",
         "past-the-faintest-red-dwarf",
         "past-it-with-a-weaker-parallax",
-        "parallax-under-50-errors",
-        "parallax-of-50-errors",
         "parallax-unknown",
         "orange",
         "red",
     ],
 )
-def test_brown_dwarf_estimate_needs_red_faint_and_a_strong_parallax(
+def test_brown_dwarf_estimate_needs_red_and_faint_at_any_parallax(
     bp_rp, abs_g, parallax_snr, expected
 ):
     """At 10 pc, so G is the absolute G."""
@@ -244,6 +239,7 @@ def test_entries_without_a_magnitude_are_dropped(make_star):
         ("k-m", "K-M"),
         ("m+", "M+"),
         ("sdM1", "sdM1"),
+        ("esdM5", "esdM5"),
         ("DA5", "DA5"),
         ("G2V", "G2V"),
     ],
@@ -254,6 +250,7 @@ def test_entries_without_a_magnitude_are_dropped(make_star):
         "lower-case-range",
         "lower-case-class",
         "subdwarf-prefix-kept",
+        "extreme-subdwarf-prefix-kept",
         "white-dwarf-kept",
         "as-it-is",
     ],
@@ -267,6 +264,21 @@ def test_type_is_rewritten_as_the_api_reads_it(catalogued, normalised):
 )
 def test_placeholder_types_are_cleared(placeholder):
     assert normalise_spectral_type(placeholder) == ""
+
+
+@pytest.mark.parametrize(
+    "catalogued",
+    ["Se", "Ce+...", "WC", "pec"],
+    ids=["s-star", "carbon-star", "wolf-rayet", "peculiar"],
+)
+def test_type_of_no_class_the_api_knows_is_cleared(catalogued):
+    """HIPPARCOS and Gliese types the API would label "Other"."""
+    assert normalise_spectral_type(catalogued) == ""
+
+
+def test_classes_are_read_as_the_api_reads_them():
+    assert CLASS_LETTERS == set(SPECTRAL_CLASSES)
+    assert SUBDWARF_PREFIXES == API_SUBDWARF_PREFIXES
 
 
 @pytest.mark.parametrize(
@@ -292,6 +304,12 @@ def test_placeholder_types_are_cleared(placeholder):
         ("F2III-IV", 3.65, False),
         # An uncertain class keeps the dwarf label, so the dwarf range holds.
         ("K2:III:", 6.0, False),
+        # HIP 102531: HIPPARCOS V 5.15 at 116.95 ly.
+        ("A2Ia+...", 2.38, True),
+        # Beta Aquarii: V 2.89 at a parallax of 5.97 mas.
+        ("G0Ib", -3.23, False),
+        # HIP 113174: HIPPARCOS V 5.91 at 139.2 ly.
+        ("F5II", 2.76, False),
     ],
     ids=[
         "capella-as-m-dwarf",
@@ -308,6 +326,9 @@ def test_placeholder_types_are_cleared(placeholder):
         "k-giant",
         "giant-class-within-the-margin",
         "uncertain-giant-class",
+        "supergiant-class-on-a-dwarf",
+        "supergiant",
+        "bright-giant-class-within-the-margin",
     ],
 )
 def test_types_ruled_out_by_absolute_magnitude(spectral_type, abs_v, expected):
@@ -380,6 +401,36 @@ def test_placeholder_gives_way_to_the_gaia_estimate(make_star):
     stars = _placeholder_and_its_gaia_row(make_star)
     fix_spectral_types(stars)
     assert [s["spectral_type"] for s in stars] == ["M (est)"]
+
+
+def test_type_of_no_class_the_api_knows_gives_way_to_the_next(make_star):
+    """HIP 14555: "Se" in HIPPARCOS, "K7 V" in Gliese, where it is GJ 1054 A."""
+    hip = make_star(
+        "HIP 14555",
+        63.9414,
+        46.9823,
+        -28.2197,
+        source="hipparcos",
+        pos_source="hipparcos",
+        hip=14555,
+        sp="Se",
+        mag=10.21,
+    )
+    gliese = make_star(
+        "GJ 1054 A",
+        70.9035,
+        46.98,
+        -28.2175,
+        source="gliese",
+        pos_source="gliese",
+        sp="K7 V",
+        mag=10.24,
+    )
+    stars = merge_catalogues([hip], [gliese])
+    assert fix_spectral_types(stars) == SpectralTypeFixes(
+        normalised=1, replaced=0, trimmed=0, cleared=0
+    )
+    assert [s["spectral_type"] for s in stars] == ["K7 V"]
 
 
 def test_first_type_that_fits_wins(make_star):

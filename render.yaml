@@ -3,6 +3,9 @@ services:
     name: your-first-light
     runtime: docker
     plan: free
+    # Deploy a commit only once its checks, the Tests workflow, have
+    # passed.
+    autoDeployTrigger: checksPass
     healthCheckPath: /health
     envVars:
       # Pin the port rather than relying on Render's
@@ -10,7 +13,7 @@ services:
       - key: PORT
         value: "8000"
       # Render fronts every service with Cloudflare and sets
-      # True-Client-IP to the verified caller address. The
+      # True-Client-IP to the caller's address. The
       # X-Forwarded-For chain contains a variable number of
       # platform hops here, so a fixed hop count is unreliable;
       # the platform header is the supported way to identify

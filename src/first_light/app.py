@@ -38,6 +38,11 @@ app = FastAPI(
     description=API_DESCRIPTION,
     version=API_VERSION,
     docs_url=DOCS_PATH,
+    # The docs are the one page at DOCS_PATH. FastAPI would add a ReDoc
+    # copy of them, and a page that completes an OAuth2 login, which the
+    # API does not have.
+    redoc_url=None,
+    swagger_ui_oauth2_redirect_url=None,
 )
 
 # Starlette wraps each middleware around the ones added before it, so
@@ -45,10 +50,10 @@ app = FastAPI(
 # the rate limiter, so a refused caller never waits for a slot, and
 # inside the body limit, which caps the body it reads before taking one.
 # The body limit sits inside the rate limiter, so its 413 gives the
-# caller's slot back. CORS sits outside both, so their 429 and 413 carry
-# its headers; only the 500 handler runs outside CORS (see
-# web/errors.py). The access log is outermost, so it also records the
-# preflights that CORS answers itself.
+# caller's slot back, as does the 429 of the in-flight limit. CORS sits
+# outside all three, so their 429s and 413 carry its headers; only the
+# 500 handler runs outside CORS (see web/errors.py). The access log is
+# outermost, so it also records the preflights that CORS answers itself.
 app.add_middleware(GZipMiddleware, minimum_size=GZIP_MINIMUM_BYTES)
 app.add_middleware(
     InFlightLimit, paths=FIRST_LIGHT_PATHS, limit=MAX_CONCURRENT_COMPUTATIONS

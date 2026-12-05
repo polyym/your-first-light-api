@@ -1,4 +1,4 @@
-"""How far the two Voyager probes have flown in a lifetime."""
+"""The Voyager probes' gain in distance from the Sun over a lifetime."""
 
 from datetime import date
 from itertools import pairwise
@@ -18,9 +18,10 @@ VOYAGER_2_SPEED_KM_S = 15.4
 
 # (date, distance from the Sun's centre in AU at 00:00) from JPL Horizons
 # (ssd.jpl.nasa.gov/horizons): the launch, each encounter, each crossing
-# into interstellar space and every 1 January. A distance between two
-# milestones is interpolated, which is out by 0.21 AU at most, in the
-# first year of flight, and after the last one extrapolated.
+# into interstellar space and every 1 January to 2026. A distance between
+# two milestones is interpolated, which is out by 0.21 AU at most, in the
+# first year of flight. After the last one it is extrapolated, which is
+# out by 0.014 AU on 1 January 2030: a new row every few years is ample.
 VOYAGER_1_MILESTONES = (
     (date(1977, 9, 5), 1.01),  # Launch
     (date(1978, 1, 1), 1.92),
@@ -174,16 +175,16 @@ def _probe_status(
     milestones: tuple[tuple[date, float], ...],
     life: Lifetime,
 ) -> VoyagerStatus:
-    """Works out how far one probe has flown since the birthday."""
+    """Works out one probe's gain in distance from the Sun in the lifetime."""
     # Counted from launch for a probe launched after the birthday.
-    flown_au = distance_au(life.as_of, milestones) - distance_au(
+    gain_au = distance_au(life.as_of, milestones) - distance_au(
         max(life.birth, launch), milestones
     )
     return VoyagerStatus(
         name=name,
         launch_date=launch.isoformat(),
-        distance_travelled_since_birth_km=round(flown_au * AU_KM, 2),
-        distance_travelled_since_birth_au=round(flown_au, 2),
+        distance_travelled_since_birth_km=round(gain_au * AU_KM, 2),
+        distance_travelled_since_birth_au=round(gain_au, 2),
         speed_km_s=speed_km_s,
         was_launched_before_birth=launch < life.birth,
     )

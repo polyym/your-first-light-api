@@ -88,16 +88,45 @@ def test_forwarding_headers_are_ignored_without_configuration(configure):
     ("value", "expected"),
     [
         ("203.0.113.5", "203.0.113.5"),
-        ("203.0.113.5, 10.0.0.1", "203.0.113.5"),
-        ("  203.0.113.5  ,10.0.0.1", "203.0.113.5"),
+        ("  203.0.113.5  ", "203.0.113.5"),
         ("2001:db8::5", "2001:db8::5"),
     ],
-    ids=["single", "comma-list", "padded", "ipv6"],
+    ids=["single", "padded", "ipv6"],
 )
-def test_platform_header_gives_its_first_address(configure, value, expected):
+def test_platform_header_gives_its_one_address(configure, value, expected):
     configure(header="True-Client-IP")
     request = make_request([("True-Client-IP", value)])
     assert client_ip.client_ip(request) == expected
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        [],
+        [("True-Client-IP", "")],
+        [("True-Client-IP", "203.0.113.5, 10.0.0.1")],
+        [("True-Client-IP", "203.0.113.5"), ("True-Client-IP", "10.0.0.1")],
+        [("True-Client-IP", "203.0.113.5:51234")],
+        [("True-Client-IP", "[2001:db8::5]")],
+        [("True-Client-IP", "2001:db8::%any text")],
+        [("True-Client-IP", "203.0.113.5 GET /health 200")],
+    ],
+    ids=[
+        "absent",
+        "empty",
+        "comma-list",
+        "two-lines",
+        "address-with-port",
+        "bracketed-ipv6",
+        "ipv6-with-a-zone",
+        "text",
+    ],
+)
+def test_platform_header_without_one_address_falls_back_to_the_peer(
+    configure, headers
+):
+    configure(header="True-Client-IP")
+    assert client_ip.client_ip(make_request(headers)) == PEER
 
 
 def test_platform_header_wins_over_the_hop_count(configure):

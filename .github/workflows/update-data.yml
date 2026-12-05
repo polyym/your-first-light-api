@@ -27,7 +27,8 @@ concurrency:
 jobs:
   update-data:
     runs-on: ubuntu-latest
-    # A run takes about two minutes, and retries against a host that
+    # A run takes about five to eight minutes, most of them waiting for
+    # the Gaia archive's answers, and retries against a host that
     # refuses add up to eight more. A host that accepts and then stalls,
     # or a Gaia job that stays queued, is cut off by this limit.
     timeout-minutes: 30
@@ -43,7 +44,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install dependencies
         run: uv sync --locked --group catalogue

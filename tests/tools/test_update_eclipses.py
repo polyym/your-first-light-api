@@ -118,7 +118,7 @@ def test_eclipses_of_one_kind_under_25_days_apart_fail(
 
     error = (
         f"Solar eclipses {solar[0]} and {extra} are only {days} days apart "
-        "(minimum ~29.5)"
+        "(minimum 25)"
     )
     assert (error in validate(solar, lunar)) is refused
 
@@ -150,6 +150,23 @@ def test_count_outside_440_to_470_fails(shipped_dates, count, refused):
 
     error = f"Solar count {count} outside expected range 440-470"
     assert (error in validate(solar, lunar)) is refused
+
+
+def test_failed_validation_stops_the_run_and_leaves_the_file(
+    flaky_page, tmp_path, monkeypatch, capsys
+):
+    """Every page gives the one eclipse of 8 April 2024."""
+    path = tmp_path / "eclipses.json"
+    path.write_text("as it was", encoding="utf-8")
+    monkeypatch.setattr(update_eclipses, "ECLIPSES_PATH", path)
+
+    with pytest.raises(SystemExit) as stopped:
+        update_eclipses.main()
+
+    assert stopped.value.code == 1
+    assert "Data NOT written" in capsys.readouterr().out
+    assert path.read_text(encoding="utf-8") == "as it was"
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_generated_stamp_is_the_utc_date(tmp_path, monkeypatch):

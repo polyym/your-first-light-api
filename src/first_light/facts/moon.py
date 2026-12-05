@@ -70,7 +70,7 @@ def moon_phase(day: date) -> MoonPhaseAtBirth:
         moon_km - sun_km * math.cos(elongation),
     )
     illumination = (1 + math.cos(phase_angle)) / 2 * 100
-    ecliptic = GeocentricMeanEcliptic(equinox=when)
+    ecliptic = GeocentricMeanEcliptic(equinox=when, obstime=when)
     lead_deg = (
         moon.transform_to(ecliptic).lon - sun.transform_to(ecliptic).lon
     ).deg % 360
@@ -124,7 +124,7 @@ def next_full_moon(as_of: date) -> str:
 
 def _lead_deg(when: Time) -> np.ndarray:
     """Gives the Moon's lead over the Sun in ecliptic longitude, 0 to 360."""
-    ecliptic = GeocentricMeanEcliptic(equinox=when)
+    ecliptic = GeocentricMeanEcliptic(equinox=when, obstime=when)
     moon = get_body("moon", when).transform_to(ecliptic)
     sun = get_body("sun", when).transform_to(ecliptic)
     lead: np.ndarray = (moon.lon - sun.lon).deg % 360

@@ -16,6 +16,8 @@ bookkeeping keys (leading underscore) that only the updater reads:
   entry carries the one Gaia DR3 matched to it.
 - ``_gliese_system``: the Gliese designation of the multiple system it
   is a component of, such as ``"Gl 559"``.
+- ``_weak_parallax``: set on a Gliese row whose parallax is too weak to
+  stand unconfirmed (``gliese.MIN_PARALLAX_SNR_ALONE``).
 - ``_catalogue_ra``, ``_catalogue_dec``: where the catalogues put it
   before an override replaced the position.
 """
@@ -49,6 +51,7 @@ def catalogue_entry(
     """Builds the entry for one catalogue row, rounded for writing.
 
     A position with a non-finite coordinate becomes ``None`` in both.
+    A right ascension that rounds up to 360 degrees becomes 0.
     """
     has_pos = bool(np.isfinite(ra_deg) and np.isfinite(dec_deg))
     return {
@@ -58,7 +61,9 @@ def catalogue_entry(
         "apparent_magnitude": round(magnitude, MAGNITUDE_DECIMALS),
         "magnitude_band": band,
         "known_exoplanets": 0,
-        "ra_deg": round(float(ra_deg), POSITION_DECIMALS) if has_pos else None,
+        "ra_deg": (
+            round(float(ra_deg), POSITION_DECIMALS) % 360.0 if has_pos else None
+        ),
         "dec_deg": (
             round(float(dec_deg), POSITION_DECIMALS) if has_pos else None
         ),

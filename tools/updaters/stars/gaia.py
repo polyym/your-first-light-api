@@ -28,6 +28,15 @@ from tools.updaters.stars.vizier import (
 )
 
 ARCHIVE_TABLE = "gaiadr3.gaia_source"
+# The Gaia Catalogue of Nearby Stars (Gaia Collaboration, Smart et al.
+# 2021) lists the Gaia EDR3 sources within 100 pc whose astrometry it
+# found reliable, and DR3 keeps EDR3's source IDs and astrometry. A
+# faint source in a crowded field can have a parallax that is wrong by
+# many standard errors: such rows gather towards the Galactic centre,
+# where real neighbours do not, and the catalogue leaves nearly all
+# of them out. It is asked for on its own, since a join of the two
+# tables can outlast the 60 s the archive gives an anonymous job.
+NEARBY_STARS_TABLE = "external.gaiaedr3_gcns_main_1"
 _COLUMNS = (
     "source_id",
     "ra",
@@ -46,7 +55,9 @@ _COLUMNS = (
 # parallaxes are sound, so only a row whose parallax is also weak is
 # left out: those with a parallax under 20 standard errors move across
 # the sky at a median 2.6 km/s, as distant stars with spurious
-# parallaxes would, against 27 km/s for the rest.
+# parallaxes would, against 27 km/s for the rest. The nearby-stars
+# list leaves nearly all of those out of the Gaia rows; the rule
+# also judges the Gaia match of a HIPPARCOS star.
 MAX_RUWE = 1.4
 MIN_PARALLAX_SNR_AT_HIGH_RUWE = 20
 
@@ -82,6 +93,26 @@ def archive_count_query(min_parallax: float) -> str:
     )
 
 
+def nearby_stars_query(min_parallax: float) -> str:
+    """The ADQL for the listed sources with a larger parallax in mas.
+
+    The table's parallaxes are those of ``ARCHIVE_TABLE``, so the cut
+    takes the same sources from both.
+    """
+    return (
+        f"SELECT source_id FROM {NEARBY_STARS_TABLE} "
+        f"WHERE parallax > {min_parallax}"
+    )
+
+
+def nearby_stars_count_query(min_parallax: float) -> str:
+    """The ADQL counting the rows ``nearby_stars_query`` should return."""
+    return (
+        f"SELECT COUNT(*) FROM {NEARBY_STARS_TABLE} "
+        f"WHERE parallax > {min_parallax}"
+    )
+
+
 class IncompleteAnswerError(Exception):
     """The archive did not send every matching row exactly once."""
 
@@ -90,8 +121,9 @@ def fetch_gaia(max_dist_ly: float) -> list[Star]:
     """Fetches the Gaia DR3 stars within ``max_dist_ly`` light-years.
 
     Positions are the catalogue's ICRS values at epoch J2016.0,
-    propagated to J2000.0 with its proper motions. Rows whose RUWE is
-    above ``MAX_RUWE`` are left out when their parallax is under
+    propagated to J2000.0 with its proper motions. Rows whose source
+    ``NEARBY_STARS_TABLE`` does not list are left out. So are rows
+    whose RUWE is above ``MAX_RUWE`` when their parallax is under
     ``MIN_PARALLAX_SNR_AT_HIGH_RUWE`` standard errors, and a missing
     RUWE or parallax error counts against a row. G magnitudes
     become approximate V magnitudes where the BP-RP colour allows, and
@@ -100,9 +132,9 @@ def fetch_gaia(max_dist_ly: float) -> list[Star]:
     carries its source ID in ``_gaia_id``.
 
     Returns:
-        The entries, or an empty list when the query failed. No other
-        catalogue stands in for Gaia: the fetch guard then fails the
-        run.
+        The entries, or an empty list when either query failed. No
+        other catalogue stands in for Gaia: the fetch guard then fails
+        the run.
     """
     min_parallax = min_parallax_mas(max_dist_ly)
     print(f"[3/4] Querying Gaia DR3 (parallax > {min_parallax} mas)...")
@@ -114,6 +146,15 @@ def fetch_gaia(max_dist_ly: float) -> list[Star]:
     )
     if table is None:
         return []
+    listed = query_archive(
+        "Gaia nearby stars",
+        nearby_stars_query(min_parallax),
+        nearby_stars_count_query(min_parallax),
+        "source_id",
+    )
+    if listed is None:
+        return []
+    nearby = {int(source_id) for source_id in listed["source_id"]}
 
     ra_j2000, dec_j2000 = propagate_to_j2000(
         float_column(table, "ra"),
@@ -132,8 +173,12 @@ def fetch_gaia(max_dist_ly: float) -> list[Star]:
         table, "parallax_error"
     )
     stars = []
+    unlisted = 0
     unreliable = 0
     for i, row in enumerate(table):
+        if int(row["source_id"]) not in nearby:
+            unlisted += 1
+            continue
         if not reliable_parallax(ruwe_col[i], snr_col[i]):
             unreliable += 1
             continue
@@ -165,7 +210,11 @@ def fetch_gaia(max_dist_ly: float) -> list[Star]:
         stars.append(star)
 
     print(
-        f"  Dropped {unreliable} rows with RUWE above {MAX_RUWE} and a "
+        f"  Dropped {unlisted} rows the Gaia Catalogue of Nearby Stars "
+        f"does not list"
+    )
+    print(
+        f"  Dropped {unreliable} listed rows with RUWE above {MAX_RUWE} and a "
         f"parallax under {MIN_PARALLAX_SNR_AT_HIGH_RUWE} standard errors"
     )
     print(f"  Found {len(stars)} stars")

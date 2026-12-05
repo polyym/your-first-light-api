@@ -8,11 +8,12 @@ since a schema with no example is filled field by field, which gives
 as_of the text "string".
 """
 
-from typing import Literal, get_args
+from typing import Annotated, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from first_light.constants import (
+    BUSY_RETRY_SECONDS,
     DATE_TEXT_MAX_LENGTH,
     STAR_LIMIT_DEFAULT,
     STAR_LIMIT_MAX,
@@ -38,6 +39,10 @@ Category = Literal[
 
 ALL_CATEGORIES: set[str] = set(get_args(Category))
 
+# A count that can pass 32 bits. The format asks a client generated
+# from the schema for a 64-bit integer.
+Int64 = Annotated[int, Field(json_schema_extra={"format": "int64"})]
+
 
 class ErrorResponse(BaseModel):
     """The body of every error response."""
@@ -55,11 +60,13 @@ class RateLimitResponse(BaseModel):
     detail: str = Field(
         ...,
         description=(
-            "The wait in seconds, rounded up to a tenth, is the first "
-            "number in the sentence."
+            "The wait in seconds is the first number in the sentence. "
+            "The rate limit gives it rounded up to a tenth."
         ),
         examples=[
             "Rate limited. Please wait 25.3 seconds before trying again.",
+            f"Server busy. Please wait {BUSY_RETRY_SECONDS} seconds before "
+            "trying again.",
         ],
     )
 
@@ -194,7 +201,10 @@ class StarInfo(BaseModel):
         ...,
         description=(
             "Readable class, with its letter in brackets, such as "
-            "'Red dwarf (M)'. Subdwarfs are 'Subdwarf (S)'."
+            "'Red dwarf (M)'. Subdwarfs are 'Subdwarf (S)'. A star with "
+            "no spectral type is 'Unknown', and a type letter the API "
+            "has no class for gives 'Other' with that letter, as in "
+            "'Other (X)'."
         ),
     )
     apparent_magnitude: float = Field(
@@ -230,10 +240,14 @@ class StarInfo(BaseModel):
         description="Bright enough to see without a telescope (mag 6.5).",
     )
     ra_deg: float | None = Field(
-        None, description="Right ascension, J2000, in degrees."
+        None,
+        description=(
+            "Right ascension, J2000, in degrees. Left out when unknown."
+        ),
     )
     dec_deg: float | None = Field(
-        None, description="Declination, J2000, in degrees."
+        None,
+        description="Declination, J2000, in degrees. Left out when unknown.",
     )
 
 
@@ -287,9 +301,9 @@ class PlanetaryAge(BaseModel):
 class BodyStats(BaseModel):
     """Rough lifetime figures for an average adult body."""
 
-    estimated_heartbeats: int
-    estimated_breaths: int
-    estimated_blinks: int = Field(
+    estimated_heartbeats: Int64
+    estimated_breaths: Int64
+    estimated_blinks: Int64 = Field(
         ..., description="Blinks during waking hours."
     )
     photons_emitted: float = Field(
@@ -403,7 +417,7 @@ class SunConstellation(BaseModel):
 
 
 class VoyagerStatus(BaseModel):
-    """How far a Voyager probe has flown since the birthday."""
+    """A Voyager probe's gain in distance from the Sun since the birthday."""
 
     name: str = Field(..., description="'Voyager 1' or 'Voyager 2'.")
     launch_date: str = Field(..., description="YYYY-MM-DD.")
@@ -416,13 +430,22 @@ class VoyagerStatus(BaseModel):
     )
     distance_travelled_since_birth_au: float
     speed_km_s: float = Field(
-        ..., description="Its approximate speed relative to the Sun."
+        ...,
+        description=(
+            "Its speed relative to the Sun: a round present-day figure, "
+            "the same for every as_of."
+        ),
     )
     was_launched_before_birth: bool
 
 
 class EclipseCounts(BaseModel):
-    """Eclipses in a lifetime, from NASA's catalogue for 1900 to 2100."""
+    """Eclipses in a lifetime, from NASA's catalogue for 1900 to 2100.
+
+    The counts and the next dates cover every eclipse in the catalogue,
+    penumbral lunar and partial solar ones included, wherever on Earth
+    it can be seen.
+    """
 
     solar_eclipses: int = Field(
         ...,
@@ -489,17 +512,18 @@ class FirstLightResponse(BaseModel):
     age_hours: int | None = Field(
         None, description="time_alive: whole hours, from age_seconds."
     )
-    age_minutes: int | None = Field(
+    age_minutes: Int64 | None = Field(
         None, description="time_alive: whole minutes, from age_seconds."
     )
-    age_seconds: int | None = Field(
+    age_seconds: Int64 | None = Field(
         None,
         description=(
             "time_alive: whole SI seconds from midnight UTC to midnight "
             "UTC. Physical time, so it differs from age_days x 86400 by "
             "the leap seconds in between: up to 37 more, or one fewer "
-            "for a short span across UTC's backward steps of 1961 and "
-            "1968."
+            "for a short span across 1 August 1961 or 1 February 1968, "
+            "when UTC was stepped forward. Before 1960, where UTC is "
+            "not defined, its offset from atomic time is taken as zero."
         ),
     )
     earth_rotations: float | None = Field(
@@ -572,8 +596,8 @@ class FirstLightResponse(BaseModel):
     potentially_habitable: int | None = Field(
         None,
         description=(
-            "exoplanets: an estimate of rocky planets in the conservative "
-            "habitable zone, about 7% of them by Kepler's statistics."
+            "exoplanets: an estimate of rocky planets in the habitable "
+            "zone, a rough 7% of the known planets."
         ),
     )
 
@@ -617,8 +641,11 @@ class FirstLightResponse(BaseModel):
     nasa_apod_url: str | None = Field(
         None,
         description=(
-            "links: NASA's Astronomy Picture of the Day for the birthday, "
-            "or APOD's front page for a day before 16 June 1995 or after "
-            "15 June 2095."
+            "links: NASA's Astronomy Picture of the Day for the birthday: "
+            "the day's page on apod.nasa.gov up to 21 July 2026, and for "
+            "a later day a date lookup on science.nasa.gov that redirects "
+            "to its page once NASA has published it. APOD's front page for "
+            "a day before 16 June 1995, for 17 to 19 June 1995, which have "
+            "no picture, and for a day after 15 June 2095."
         ),
     )

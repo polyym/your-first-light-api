@@ -4,6 +4,7 @@ from datetime import date
 from typing import Any
 
 import pytest
+from astropy.utils import iers
 
 from first_light.facts import stars
 from first_light.facts.compute import compute_first_light
@@ -135,3 +136,7 @@ def test_star_categories_cover_the_stars_within_the_age() -> None:
         result.estimated_exoplanets,
         result.star_type_breakdown,
     ) == (3, 3, {"Sun-like (G)": 3})
+
+
+def test_importing_the_facts_stops_astropy_downloading_tables() -> None:
+    assert iers.conf.auto_download is False

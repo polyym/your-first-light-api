@@ -27,6 +27,44 @@ _EXTRA_STAR_PARALLAXES_MAS = {
     "WISE 1541-2250": 166.9,
     "SCR 1845-6357 A": 249.6651,
     "SCR J1546-5534": 119.0962,
+    # The Gaia DR2 parallax of B, which stands for the pair.
+    "Xi Ursae Majoris A": 114.4867,
+    "Xi Ursae Majoris B": 114.4867,
+    "NN 3522": 146.97,
+    "NN 3454": 117.59,
+    # The parallax of the system, which stands for all three.
+    "EZ Aquarii A": 293.6,
+    "EZ Aquarii B": 293.6,
+    "EZ Aquarii C": 293.6,
+    # The parallax of A, the better measured, which stands for the pair.
+    "Struve 2398 A": 283.8401,
+    "Struve 2398 B": 283.8401,
+    "DX Cancri": 279.2496,
+    "DENIS J1048-3956": 247.2156,
+    "GJ 832": 201.3252,
+    "LP 890-9": 30.9326,
+}
+# SIMBAD's parallax, in milliarcseconds, of each overridden star whose
+# distance was set from it in December 2026.
+_OVERRIDE_PARALLAXES_MAS = {
+    # The parallax of the system (Akeson et al. 2021), which stands for
+    # both: the 2007 HIPPARCOS parallaxes would put B 0.23 ly nearer.
+    "Alpha Centauri A": 750.81,
+    "Alpha Centauri B": 750.81,
+    "Ross 154": 336.0266,
+    "Ross 248": 316.4812,
+    "Epsilon Eridani": 310.5773,
+    # The 2007 HIPPARCOS parallax, which also places Procyon B.
+    "Procyon A": 284.56,
+    "Luyten's Star": 264.1269,
+    "Kapteyn's Star": 254.1986,
+    # The Gaia DR2 parallax of A, the better measured, which stands for
+    # the pair.
+    "Kruger 60 A": 249.3926,
+    "Kruger 60 B": 249.3926,
+    "70 Ophiuchi A": 195.5674,
+    "Pollux": 96.54,
+    "Arcturus": 88.83,
 }
 
 # Luhman 16 A and B where SIMBAD puts them, at Gaia's epoch J2016.0,
@@ -96,6 +134,31 @@ def test_extra_star_distances_follow_their_parallaxes():
             parallax_to_ly(parallax_mas), abs=0.005
         )
     assert extras["SCR J1546-5534"]["spectral_type"] == "M7.5V"
+
+
+def test_override_distances_follow_their_parallaxes():
+    for name, parallax_mas in _OVERRIDE_PARALLAXES_MAS.items():
+        assert KNOWN_STAR_OVERRIDES[name]["distance_ly"] == pytest.approx(
+            parallax_to_ly(parallax_mas), abs=0.005
+        )
+
+
+def test_extra_stars_carry_band_v_and_sub_stellar_objects_none():
+    """SIMBAD gives Sirius B a V of 8.44, and WISE 0855-0714 a J of 25.0."""
+    bands = {e["name"]: e.get("magnitude_band") for e in EXTRA_STARS}
+    assert bands["Sirius B"] == "V"
+    assert bands["WISE 0855-0714"] is None
+    assert {name for name, band in bands.items() if band is None} == {
+        "Luhman 16A",
+        "Luhman 16B",
+        "WISE 0855-0714",
+        "WISE 1506+7027",
+        "WISE 0350-5658",
+        "UGPS 0722-0540",
+        "LP 944-20",
+        "WISE 1541-2250",
+        "2MASS J0415-0935",
+    }
 
 
 def test_override_planet_counts_are_the_archives():

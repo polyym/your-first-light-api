@@ -1,4 +1,4 @@
-"""Tests for how far the Voyager probes have flown in a lifetime."""
+"""Tests for the Voyager probes' gain in distance from the Sun."""
 
 from datetime import date
 
@@ -175,20 +175,17 @@ def test_distance_before_launch_is_the_launch_distance(
     assert distance_au(day, MILESTONES[probe]) == expected_au
 
 
-@pytest.mark.parametrize(
-    ("probe", "expected_au"),
-    [
-        pytest.param("Voyager 1", 169.26 + 3.56, id="voyager-1"),
-        pytest.param("Voyager 2", 141.71 + 3.17, id="voyager-2"),
-    ],
-)
-def test_distance_after_the_last_milestone_keeps_its_last_rate(
-    probe: str, expected_au: float
-) -> None:
-    a_year_on = date(2027, 1, 1)
+def test_distance_after_the_last_milestone_keeps_its_last_rate() -> None:
+    """A made-up probe gains 8 AU in 2000 and 3.65 AU, 0.01 a day, in 2001."""
+    milestones = (
+        (date(2000, 1, 1), 2.0),
+        (date(2001, 1, 1), 10.0),
+        (date(2002, 1, 1), 13.65),
+    )
+    hundred_days_on = date(2002, 4, 11)
 
-    assert distance_au(a_year_on, MILESTONES[probe]) == pytest.approx(
-        expected_au, abs=1e-9
+    assert distance_au(hundred_days_on, milestones) == pytest.approx(
+        14.65, abs=1e-9
     )
 
 
@@ -204,7 +201,7 @@ def test_km_is_the_au_figure_times_149_597_870_7_km() -> None:
     ] == [(35.96, 5_379_539_430.37), (31.24, 4_673_437_480.67)]
 
 
-# The flown distance is to 2026-01-01, a milestone for both probes.
+# The gain is to 2026-01-01, a milestone for both probes.
 LAUNCH_EDGES = [
     pytest.param(0, date(1977, 9, 4), False, 168.25, id="v1-day-before"),
     pytest.param(0, date(1977, 9, 5), False, 168.25, id="v1-launch-day"),
@@ -225,7 +222,7 @@ def test_launched_before_birth_only_for_a_launch_strictly_before(
 
 
 @pytest.mark.parametrize(("index", "birth", "launched", "au"), LAUNCH_EDGES)
-def test_distance_flown_counts_from_launch_for_an_earlier_birthday(
+def test_gain_counts_from_launch_for_an_earlier_birthday(
     index: int, birth: date, launched: bool, au: float
 ) -> None:
     probe = _voyagers(birth, date(2026, 1, 1))[index]

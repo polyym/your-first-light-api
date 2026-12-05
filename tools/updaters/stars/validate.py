@@ -21,16 +21,18 @@ from tools.updaters.stars.photometry import (
 MAX_RADIUS_LY = 160
 
 # The fewest entries (name keys for the Exoplanet Archive) each fetch
-# may give, well below what each source gives (HIPPARCOS 9,900, Gliese
-# 3,100 and Gaia 41,800 entries, Exoplanet Archive 10,300 keys). A
-# fetch below its floor failed or silently degraded, and a catalogue
-# built from the rest would look plausible while missing thousands of
-# stars.
+# may give. A fetch below its floor failed or silently degraded, and a
+# catalogue built from the rest would look plausible while missing
+# thousands of stars. The three catalogues' floors are well below what
+# each gives (HIPPARCOS 9,900, Gliese 3,100 and Gaia 38,000 entries).
+# The Exoplanet Archive's is close under the 10,282 keys it gave in
+# December 2026: a host its answer lacks keeps a planet count of zero,
+# or its curated one, and no other check reads the counts.
 MIN_FETCH_COUNTS = {
     "hipparcos": 3_000,
     "gliese": 1_500,
     "gaia": 20_000,
-    "exoplanet_archive": 1_000,
+    "exoplanet_archive": 9_000,
 }
 
 # How far from its REFERENCE_POSITIONS entry a fetch may put a

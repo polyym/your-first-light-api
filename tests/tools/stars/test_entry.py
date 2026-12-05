@@ -49,6 +49,16 @@ def test_entry_with_a_coordinate_missing_has_no_position(ra_deg, dec_deg):
 
 
 @pytest.mark.parametrize(
+    ("ra_deg", "written"),
+    [(359.99994, 359.9999), (359.99997, 0.0)],
+    ids=["rounds-down", "rounds-up-to-360"],
+)
+def test_right_ascension_that_rounds_up_to_360_degrees_is_0(ra_deg, written):
+    """The validator takes a right ascension from 0 up to, not at, 360."""
+    assert _entry(ra_deg, 4.6934)["ra_deg"] == written
+
+
+@pytest.mark.parametrize(
     ("bookkeeping", "sources"),
     [
         (

@@ -24,6 +24,13 @@ def test_readme_lifetime_includes_six_leap_seconds():
     assert (life.days, life.seconds) == (10_009, 864_777_606)
 
 
+def test_day_utc_stepped_forward_is_one_day_and_86_399_seconds():
+    """UTC was stepped 0.05 s forward on 1 August 1961."""
+    life = measure_lifetime(date(1961, 7, 31), date(1961, 8, 1))
+
+    assert (life.days, life.seconds) == (1, 86_399)
+
+
 @pytest.mark.parametrize(
     ("birth", "as_of", "expected"),
     [

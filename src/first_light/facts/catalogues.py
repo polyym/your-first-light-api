@@ -27,8 +27,9 @@ class Star(TypedDict):
     # J2000; None for a star with no usable position.
     ra_deg: float | None
     dec_deg: float | None
-    # The catalogue the distance came from, then every catalogue the
-    # entry drew on. Only the updater reads them.
+    # The catalogue the distance came from, before any curated override
+    # of it, then every catalogue the entry drew on. Only the updater
+    # reads them.
     source: str
     sources: list[str]
 

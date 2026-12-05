@@ -7,8 +7,16 @@ from astropy.table import MaskedColumn, Table
 
 from tools.updaters.retry import FETCH_ATTEMPTS
 from tools.updaters.stars.astrometry import min_parallax_mas
-from tools.updaters.stars.hipparcos import archive_queries, fetch_hipparcos
-from tools.updaters.stars.validate import MAX_RADIUS_LY
+from tools.updaters.stars.hipparcos import (
+    archive_queries,
+    fetch_hipparcos,
+    only_by_gaia_query,
+)
+from tools.updaters.stars.validate import (
+    MAX_RADIUS_LY,
+    check_reference_matches,
+    check_reference_positions,
+)
 
 _COLUMNS = (
     "hip",
@@ -28,8 +36,62 @@ _COLUMNS = (
     "bp_rp",
 )
 
-# Archive rows as the ESA Gaia archive gives them: the 2007 reduction's
+_STAR_COLUMNS = _COLUMNS[:7]
+_MATCH_COLUMNS = _COLUMNS[9:]
+_MAIN_CATALOGUE_COLUMNS = ("hip", "vmag", "sptype")
+_HIP_RANGES = ((0, 40000), (40000, 80000), (80000, 120416))
+# What the queries select of a star and of its Gaia DR3 match, and the
+# join that gives a star with its match.
+_STAR = "n.hip, n.ra, n.dec, n.pm_ra, n.pm_de, n.plx, n.e_plx"
+_MATCH = (
+    "b.source_id, g.parallax, g.parallax_error, g.ruwe, "
+    "g.phot_g_mean_mag, g.bp_rp"
+)
+_MATCHED_STARS = (
+    "FROM public.hipparcos_newreduction AS n "
+    "JOIN gaiadr3.hipparcos2_best_neighbour AS b "
+    "ON b.original_ext_source_id = n.hip "
+    "JOIN gaiadr3.gaia_source AS g ON g.source_id = b.source_id"
+)
+
+# Stars as the ESA Gaia archive holds them: the 2007 reduction's
 # astrometry, the 1997 catalogue's V and type, and Gaia DR3's match.
+# The first three are the updater's reference stars, one in each range
+# of HIP numbers.
+KAPTEYNS_STAR = (
+    24186,
+    77.89672072169093,
+    -45.004486918583545,
+    6505.08,
+    -5730.84,
+    255.66,
+    0.91,
+    8.86,
+    "M0V",
+    4810594479418041856,
+    254.19859326384577,
+    0.016842743381857872,
+    1.170168399810791,
+    8.063551902770996,
+    2.0266456604003906,
+)
+GROOMBRIDGE_1830 = (
+    57939,
+    178.2325680467141,
+    37.732808525811585,
+    4003.98,
+    -5813.62,
+    109.99,
+    0.41,
+    6.42,
+    "G8Vp",
+    4034171629042489088,
+    109.02963997046682,
+    0.019686268642544746,
+    0.8800590634346008,
+    6.1985015869140625,
+    1.0016493797302246,
+)
 BARNARDS_STAR = (
     87937,
     269.45402262789094,
@@ -158,16 +220,28 @@ SPURIOUS = [
 ]
 
 
-def _table(*rows: tuple[Any, ...]) -> Table:
-    """Archive rows, with a missing value masked as the archive's NULL."""
-    columns = list(zip(*rows, strict=True))
+# The stars the archive stand-in always holds, so that every query, in
+# every range, has rows to return.
+_HELD = (
+    KAPTEYNS_STAR,
+    GROOMBRIDGE_1830,
+    BARNARDS_STAR,
+    ALPHA_CENTAURI_B,
+    BETA_LEPORIS,
+    HIP_104459,
+    GIENAH,
+)
+
+
+def _table(columns: tuple[str, ...], stars: list[dict[str, Any]]) -> Table:
+    """Some columns of stars, a missing value masked as the archive's NULL."""
     return Table(
         {
             name: MaskedColumn(
-                [0 if v is None else v for v in values],
-                mask=[v is None for v in values],
+                [0 if star[name] is None else star[name] for star in stars],
+                mask=[star[name] is None for star in stars],
             )
-            for name, values in zip(_COLUMNS, columns, strict=True)
+            for name in columns
         }
     )
 
@@ -177,67 +251,222 @@ def _row(base: tuple[Any, ...], **changes: Any) -> tuple[Any, ...]:
     return tuple(values[name] for name in _COLUMNS)
 
 
+def _answers(*rows: tuple[Any, ...]) -> list[Table]:
+    """The archive's answer to each query, in the order the fetch asks.
+
+    The archive holds the stars of ``_HELD`` and the rows given, a row
+    taking the place of a star of the same HIP number.
+    """
+    held = {row[0]: row for row in (*_HELD, *rows)}
+    stars = [dict(zip(_COLUMNS, row, strict=True)) for row in held.values()]
+    near_cut = [s for s in stars if s["plx"] + 3 * s["e_plx"] > 20.38475]
+    matches = [s for s in near_cut if s["source_id"] is not None]
+    by_gaia = [s for s in stars if (s["parallax"] or 0.0) > 20.38475]
+    only_by_gaia = [s for s in by_gaia if s not in near_cut]
+
+    def in_ranges(
+        some: list[dict[str, Any]], columns: tuple[str, ...]
+    ) -> list[Table]:
+        return [
+            _table(columns, [s for s in some if low < s["hip"] <= high])
+            for low, high in _HIP_RANGES
+        ]
+
+    answers = [
+        _table(_STAR_COLUMNS, near_cut),
+        *in_ranges(matches, ("hip", *_MATCH_COLUMNS)),
+        _table(("hip",), by_gaia),
+        *in_ranges(stars, _MAIN_CATALOGUE_COLUMNS),
+    ]
+    if only_by_gaia:
+        answers.append(_table((*_STAR_COLUMNS, *_MATCH_COLUMNS), only_by_gaia))
+    return answers
+
+
 def _fetch(archive: Any, *rows: tuple[Any, ...]) -> dict[int, dict[str, Any]]:
-    archive.answers = [_table(*rows)]
-    return {s["_hip_id"]: s for s in fetch_hipparcos(MAX_RADIUS_LY)}
+    """The entries the fetch makes of the rows given, by HIP number."""
+    archive.answers = _answers(*rows)
+    given = {row[0] for row in rows}
+    return {
+        s["_hip_id"]: s
+        for s in fetch_hipparcos(MAX_RADIUS_LY)
+        if s["_hip_id"] in given
+    }
 
 
 def test_queries_take_every_star_that_may_be_inside_160_ly():
     """Three standard errors of a 2007 parallax, or Gaia's parallax.
 
-    The joins are pinned too: an inner join to the match table in the
-    first query would lose some 1,900 stars Gaia does not match, and
-    every check would still pass.
+    The query from the Gaia side joins on an expression and returns
+    the HIP number alone: joined on the source ID itself, it outlasts
+    the minute the archive gives it.
     """
-    columns = (
-        "SELECT n.hip, n.ra, n.dec, n.pm_ra, n.pm_de, n.plx, n.e_plx, "
-        "h.vmag, h.sptype, b.source_id, g.parallax, g.parallax_error, "
-        "g.ruwe, g.phot_g_mean_mag, g.bp_rp "
-    )
-    by_hipparcos = (
+    near_cut = (
         "FROM public.hipparcos_newreduction AS n "
-        "LEFT OUTER JOIN public.hipparcos AS h ON h.hip = n.hip "
-        "LEFT OUTER JOIN gaiadr3.hipparcos2_best_neighbour AS b "
-        "ON b.original_ext_source_id = n.hip "
-        "LEFT OUTER JOIN gaiadr3.gaia_source AS g "
-        "ON g.source_id = b.source_id "
         "WHERE n.plx + 3 * n.e_plx > 20.38475"
     )
     by_gaia = (
         "FROM gaiadr3.gaia_source AS g "
         "JOIN gaiadr3.hipparcos2_best_neighbour AS b "
-        "ON b.source_id = g.source_id "
-        "JOIN public.hipparcos_newreduction AS n "
-        "ON n.hip = b.original_ext_source_id "
-        "LEFT OUTER JOIN public.hipparcos AS h ON h.hip = n.hip "
+        "ON b.source_id = g.source_id + 0 "
         "WHERE g.parallax > 20.38475"
     )
-    assert archive_queries(min_parallax_mas(MAX_RADIUS_LY)) == [
-        (f"{columns}{rows} ORDER BY n.hip", f"SELECT COUNT(*) {rows}")
-        for rows in (by_hipparcos, by_gaia)
+    stars, _, stars_by_gaia, _ = archive_queries(
+        min_parallax_mas(MAX_RADIUS_LY)
+    )
+    assert stars == [
+        (f"SELECT {_STAR} {near_cut}", f"SELECT COUNT(*) {near_cut}")
+    ]
+    assert stars_by_gaia == [
+        (
+            f"SELECT b.original_ext_source_id AS hip {by_gaia}",
+            f"SELECT COUNT(*) {by_gaia}",
+        )
     ]
 
 
-def test_answers_are_united_once_each_in_hip_order(archive, retry_waits):
-    """A star in both answers, here HIP 104459, is listed once."""
-    archive.answers = [_table(HIP_104459, GIENAH), _table(HIP_104459)]
+def test_matches_and_the_1997_catalogue_are_asked_for_in_three_ranges():
+    """Every HIP number is in one range: the largest is 120416.
+
+    The matches are those of the stars the first query takes, by inner
+    joins, which the archive runs faster than outer ones.
+    """
+    matches = f"{_MATCHED_STARS} WHERE n.plx + 3 * n.e_plx > 20.38475 AND"
+    main_catalogue = "FROM public.hipparcos AS h WHERE"
+    ranges = [
+        "{0} > 0 AND {0} <= 40000",
+        "{0} > 40000 AND {0} <= 80000",
+        "{0} > 80000 AND {0} <= 120416",
+    ]
+    _, match_queries, _, main_catalogue_queries = archive_queries(
+        min_parallax_mas(MAX_RADIUS_LY)
+    )
+    assert match_queries == [
+        (
+            f"SELECT n.hip, {_MATCH} {matches} {hip_range.format('n.hip')}",
+            f"SELECT COUNT(*) {matches} {hip_range.format('n.hip')}",
+        )
+        for hip_range in ranges
+    ]
+    assert main_catalogue_queries == [
+        (
+            f"SELECT h.hip, h.vmag, h.sptype {main_catalogue} "
+            f"{hip_range.format('h.hip')}",
+            f"SELECT COUNT(*) {main_catalogue} {hip_range.format('h.hip')}",
+        )
+        for hip_range in ranges
+    ]
+
+
+def test_query_for_the_stars_only_gaia_puts_inside_names_them():
+    """Two of the seven: HIP 43813 and HIP 81594."""
+    rows = f"{_MATCHED_STARS} WHERE n.hip IN (43813, 81594)"
+    assert only_by_gaia_query([43813, 81594]) == (
+        f"SELECT {_STAR}, {_MATCH} {rows}",
+        f"SELECT COUNT(*) {rows}",
+    )
+
+
+def test_every_query_is_sent_with_its_count(archive, retry_waits):
+    archive.answers = _answers()
+    fetch_hipparcos(MAX_RADIUS_LY)
+    queries = [
+        query
+        for part in archive_queries(min_parallax_mas(MAX_RADIUS_LY))
+        for query in part
+    ]
+    assert archive.queries == [adql for adql, _ in queries]
+    assert archive.count_queries == [count_adql for _, count_adql in queries]
+
+
+def test_answers_are_joined_into_one_row_for_each_star(archive, retry_waits):
+    """The reference stars, one in each range of HIP numbers.
+
+    Each needs its 2007 row for its position, its match for its Gaia
+    ID and its 1997 row for its type.
+    """
+    archive.answers = _answers()
     stars = fetch_hipparcos(MAX_RADIUS_LY)
-    assert [s["_hip_id"] for s in stars] == [59803, 104459]
+    assert check_reference_positions(stars, "hipparcos") == []
+    assert check_reference_matches(stars) == []
+    types = {s["_hip_id"]: s["spectral_type"] for s in stars}
+    assert [types[hip] for hip in (24186, 57939, 87937)] == [
+        "M0V",
+        "G8Vp",
+        "sdM4",
+    ]
 
 
-def test_star_only_gaia_puts_inside_is_kept(archive, retry_waits):
+def test_stars_are_listed_once_each_in_hip_order(archive, retry_waits):
+    """The reference stars are inside the cut by both parallaxes."""
+    archive.answers = _answers()
+    stars = fetch_hipparcos(MAX_RADIUS_LY)
+    assert [s["_hip_id"] for s in stars] == [
+        24186,
+        25606,
+        57939,
+        59803,
+        71681,
+        87937,
+        104459,
+    ]
+
+
+def test_star_only_gaia_puts_inside_is_asked_for_and_kept(archive, retry_waits):
     """A star whose 2007 parallax is beyond reach: 18.0 +- 0.21 mas."""
-    inside_by_gaia = _row(BARNARDS_STAR, plx=18.0, e_plx=0.21)
-    archive.answers = [_table(GIENAH), _table(inside_by_gaia)]
-    stars = {s["_hip_id"]: s for s in fetch_hipparcos(MAX_RADIUS_LY)}
+    stars = _fetch(archive, _row(BARNARDS_STAR, plx=18.0, e_plx=0.21))
+    assert archive.queries[-1] == only_by_gaia_query([87937])[0]
     assert stars[87937]["distance_ly"] == pytest.approx(5.9629, abs=1e-4)
+    # Its 1997 row is joined to it as to the others.
+    assert stars[87937]["spectral_type"] == "sdM4"
 
 
-def test_one_failed_answer_gives_no_stars(archive, retry_waits, capsys):
-    archive.answers = [_table(GIENAH), ConnectionError("timed out")]
+def test_star_with_no_1997_row_is_kept_without_a_type(archive, retry_waits):
+    """Gienah, as if the 1997 catalogue lacked it."""
+    answers = _answers()
+    # The second range of the 1997 catalogue, which holds HIP 59803.
+    answers[6] = answers[6][answers[6]["hip"] != GIENAH[0]]
+    archive.answers = answers
+    stars = {s["_hip_id"]: s for s in fetch_hipparcos(MAX_RADIUS_LY)}
+    assert stars[GIENAH[0]]["spectral_type"] == ""
+
+
+@pytest.mark.filterwarnings("error")
+def test_catalogues_join_quietly_on_a_column_they_describe_differently(
+    archive, retry_waits
+):
+    """The archive's descriptions of the HIP number in the two tables."""
+    answers = _answers()
+    for answer in answers[:4]:
+        answer["hip"].description = "Hipparcos identifier"
+    for answer in answers[5:]:
+        answer["hip"].description = "Identifier (HIP number) (H1)"
+    archive.answers = answers
+    assert len(fetch_hipparcos(MAX_RADIUS_LY)) == len(_HELD)
+
+
+@pytest.mark.parametrize(
+    ("answered", "part"),
+    [(2, "Gaia match"), (4, "Gaia parallax"), (7, "1997 catalogue")],
+)
+def test_one_failed_answer_gives_no_stars(
+    archive, retry_waits, capsys, answered, part
+):
+    """A range of matches, the stars by Gaia's parallax, a range of types."""
+    archive.answers = [*_answers()[:answered], ConnectionError("timed out")]
     assert fetch_hipparcos(MAX_RADIUS_LY) == []
     out = capsys.readouterr().out
-    assert "HIPPARCOS (Gaia match) archive query failed: timed out" in out
+    assert f"HIPPARCOS ({part}) archive query failed: timed out" in out
+
+
+def test_no_answer_for_the_stars_only_gaia_puts_inside_gives_no_stars(
+    archive, retry_waits, capsys
+):
+    answers = _answers(_row(BARNARDS_STAR, plx=18.0, e_plx=0.21))
+    archive.answers = [*answers[:-1], ConnectionError("timed out")]
+    assert fetch_hipparcos(MAX_RADIUS_LY) == []
+    out = capsys.readouterr().out
+    assert "(inside by Gaia alone) archive query failed: timed out" in out
 
 
 def test_failed_first_query_stops_the_fetch(archive, retry_waits, capsys):

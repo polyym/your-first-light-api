@@ -23,6 +23,7 @@ from first_light.constants import (
 )
 from first_light.facts.catalogues import (
     DATA_MANIFEST,
+    LUNAR_ECLIPSE_DATES,
     NEARBY_STARS,
     SOLAR_ECLIPSE_DATES,
 )
@@ -113,7 +114,8 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         "model": RateLimitResponse,
         "description": (
             f"Rate limited: one successful request every "
-            f"{RATE_LIMIT_SECONDS} s for each caller."
+            f"{RATE_LIMIT_SECONDS} s for each caller. Or server busy: too "
+            f"many requests are already waiting for their turn."
         ),
         "headers": {
             "Retry-After": {
@@ -135,9 +137,13 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 # that answers both methods: the router builds a 405 from the first route
 # registered for a path, which is the twin, so its Allow header names GET
 # and HEAD. The GET route above the twin is the one the schema documents.
+#
+# Both endpoints are coroutines, which FastAPI runs on the event loop. It
+# hands a plain function to a thread pool, and under load a health check
+# answered from there misses the platform's time limit more often.
 @router.get(_INDEX_PATH)
 @router.api_route(_INDEX_PATH, methods=["GET", "HEAD"], include_in_schema=False)
-def index() -> dict[str, object]:
+async def index() -> dict[str, object]:
     """Names the API, its version and its endpoints."""
     return {
         "name": API_TITLE,
@@ -159,7 +165,7 @@ def index() -> dict[str, object]:
 @router.api_route(
     _HEALTH_PATH, methods=["GET", "HEAD"], include_in_schema=False
 )
-def health() -> JSONResponse:
+async def health() -> JSONResponse:
     """Says whether the catalogues are loaded.
 
     Not rate limited. An empty catalogue gives a 503, so that a platform
@@ -167,8 +173,10 @@ def health() -> JSONResponse:
     service.
     """
     stars = len(NEARBY_STARS)
+    # eclipses_loaded is documented as the solar count, so the lunar list
+    # is checked without being counted.
     eclipses = len(SOLAR_ECLIPSE_DATES)
-    ok = stars > 0 and eclipses > 0
+    ok = stars > 0 and eclipses > 0 and len(LUNAR_ECLIPSE_DATES) > 0
     payload: dict[str, object] = {
         "status": "ok" if ok else "degraded",
         "stars_loaded": stars,

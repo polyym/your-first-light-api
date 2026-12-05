@@ -125,6 +125,53 @@ def test_component_of_a_star_beyond_the_edge_leaves_with_it(
     assert not names & {"HIP 1", "Gl 9 A", "Gl 9 B"}
 
 
+def test_weak_gliese_row_leaves_unless_its_system_is_measured(
+    monkeypatch, make_star
+):
+    """The rows are judged once the components have their distances."""
+    hip = make_star(
+        "HIP 1",
+        30.0,
+        10.0,
+        10.0,
+        source="hipparcos",
+        pos_source="hipparcos",
+        hip=1,
+        mag=5.2,
+    )
+    gliese = []
+    for name, system, ra, mag in (
+        ("Gl 9 A", "Gl 9", 10.0, 5.2),
+        ("Gl 9 B", "Gl 9", 10.02, 5.9),
+        ("Gl 53.3", None, 17.4324, 2.05),
+    ):
+        row = make_star(
+            name, 25.0, ra, 10.0, source="gliese", pos_source="gliese", mag=mag
+        )
+        row["_weak_parallax"] = True
+        if system:
+            row["_gliese_system"] = system
+        gliese.append(row)
+    floor = MIN_FETCH_COUNTS["exoplanet_archive"]
+    written: list[Star] = []
+    monkeypatch.setattr(main, "_fetch_catalogues", lambda: [[hip], gliese])
+    monkeypatch.setattr(
+        main,
+        "fetch_exoplanet_counts",
+        lambda: {f"host {n}": 1 for n in range(floor)},
+    )
+    monkeypatch.setattr(main, "validate_catalogue", lambda stars: [])
+    monkeypatch.setattr(
+        main, "write_stars", lambda stars: written.extend(stars) or True
+    )
+
+    main.main()
+
+    distances = {s["name"]: s["distance_ly"] for s in written}
+    assert distances["HIP 1"] == distances["Gl 9 B"] == 30.0
+    assert not distances.keys() & {"Gl 9 A", "Gl 53.3"}
+
+
 def test_hipparcos_fetch_without_its_gaia_matches_stops_the_run(
     monkeypatch, capsys
 ):
@@ -153,5 +200,71 @@ def test_hipparcos_fetch_without_its_gaia_matches_stops_the_run(
     assert out.count("MATCH: hipparcos") == len(
         REFERENCE_POSITIONS["hipparcos"]
     )
+    assert "Data NOT written" in out
+    assert written == []
+
+
+def _barnards_star_alone(make_star) -> list[list[Star]]:
+    """The catalogues as fetched, were Barnard's Star the only row."""
+    return [
+        [
+            make_star(
+                "Barnard's Star",
+                5.9408,
+                269.4521,
+                4.6934,
+                source="hipparcos",
+                hip=87937,
+            )
+        ]
+    ]
+
+
+def test_failed_validation_stops_the_run(monkeypatch, make_star, capsys):
+    """Every overridden star but Barnard's Star is missing."""
+    floor = MIN_FETCH_COUNTS["exoplanet_archive"]
+    written: list[Star] = []
+    monkeypatch.setattr(
+        main, "_fetch_catalogues", lambda: _barnards_star_alone(make_star)
+    )
+    monkeypatch.setattr(
+        main,
+        "fetch_exoplanet_counts",
+        lambda: {f"host {n}": 1 for n in range(floor)},
+    )
+    monkeypatch.setattr(main, "write_stars", written.extend)
+
+    with pytest.raises(SystemExit) as stopped:
+        main.main()
+
+    assert stopped.value.code == 1
+    out = capsys.readouterr().out
+    assert "MISSING: 'Proxima Centauri' not in catalogue" in out
+    assert "Data NOT written" in out
+    assert written == []
+
+
+def test_thin_exoplanet_archive_answer_stops_the_run(
+    monkeypatch, make_star, capsys
+):
+    """5,643 keys, little over half the 10,282 of December 2026."""
+    written: list[Star] = []
+    monkeypatch.setattr(
+        main, "_fetch_catalogues", lambda: _barnards_star_alone(make_star)
+    )
+    monkeypatch.setattr(
+        main,
+        "fetch_exoplanet_counts",
+        lambda: {f"host {n}": 1 for n in range(5643)},
+    )
+    monkeypatch.setattr(main, "validate_catalogue", lambda stars: [])
+    monkeypatch.setattr(main, "write_stars", written.extend)
+
+    with pytest.raises(SystemExit) as stopped:
+        main.main()
+
+    assert stopped.value.code == 1
+    out = capsys.readouterr().out
+    assert "FETCH: exoplanet_archive returned 5643 rows" in out
     assert "Data NOT written" in out
     assert written == []

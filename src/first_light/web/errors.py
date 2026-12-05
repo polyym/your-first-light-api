@@ -1,5 +1,7 @@
 """Error handlers: every error body is ``{"detail": "<plain text>"}``."""
 
+import math
+
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -58,9 +60,29 @@ async def handle_validation_error(
     return _unprocessable(f"{field}: {message}" if field else message)
 
 
+def too_many_requests(reason: str, wait: float) -> JSONResponse:
+    """Answers a 429 that tells the caller how long to wait.
+
+    Clients read the first number in the sentence as the wait in
+    seconds, so ``reason`` must hold no number. ``Retry-After`` gives
+    the same wait in whole seconds, rounded up.
+    """
+    return JSONResponse(
+        status_code=429,
+        content={
+            "detail": (
+                f"{reason} Please wait {wait} seconds before trying again."
+            ),
+        },
+        headers={"Retry-After": str(math.ceil(wait))},
+    )
+
+
 def _is_json(content_type: str) -> bool:
     media_type = content_type.split(";")[0].strip().lower()
-    return media_type == "application/json" or media_type.endswith("+json")
+    return media_type == "application/json" or (
+        media_type.startswith("application/") and media_type.endswith("+json")
+    )
 
 
 def _unprocessable(detail: str) -> JSONResponse:

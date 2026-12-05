@@ -101,8 +101,9 @@ def test_path_that_could_forge_a_line_is_percent_encoded(client, lines, path):
 def test_caller_from_a_header_is_percent_encoded(
     client, lines, monkeypatch, sent, logged
 ):
-    monkeypatch.setattr(client_ip, "CLIENT_IP_HEADER", "True-Client-IP")
-    client.get("/health", headers={"True-Client-IP": sent})
+    """A forwarded entry is any text; the platform header only an address."""
+    monkeypatch.setattr(client_ip, "TRUSTED_PROXY_HOPS", 1)
+    client.get("/health", headers={"X-Forwarded-For": sent})
     assert lines() == [f"GET /health 200 38ms {logged}"]
 
 

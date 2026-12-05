@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from first_light.facts.catalogues import DATA_DIR, DATA_MANIFEST, NEARBY_STARS
+from tools.updaters.stars.curated import EXTRA_STARS
 from tools.updaters.stars.merge import MERGE_MAX_MAG_DIFF
 from tools.updaters.stars.validate import (
     DUPLICATE_DIST_TOL_FLOOR_LY,
@@ -177,6 +178,28 @@ def test_barnards_star_is_at_its_published_distance() -> None:
         star for star in NEARBY_STARS if star["name"] == "Barnard's Star"
     )
     assert barnard["distance_ly"] == pytest.approx(5.963, abs=0.02)
+
+
+def test_curated_extra_stars_are_shipped_as_curated() -> None:
+    """A change to the curated table needs the catalogue rebuilt."""
+    shipped = {star["name"]: star for star in NEARBY_STARS}
+    fields = (
+        "distance_ly",
+        "spectral_type",
+        "apparent_magnitude",
+        "magnitude_band",
+        "ra_deg",
+        "dec_deg",
+    )
+    stale = [
+        extra["name"]
+        for extra in EXTRA_STARS
+        if any(
+            shipped.get(extra["name"], {}).get(field) != extra.get(field)
+            for field in fields
+        )
+    ]
+    assert stale == []
 
 
 @ECLIPSE_KINDS

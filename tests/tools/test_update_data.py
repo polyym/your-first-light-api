@@ -386,6 +386,8 @@ def refresh(data_dir, monkeypatch):
     monkeypatch.setattr(update_data, "_run_updater", run_updater)
     monkeypatch.setattr(update_data, "_missing_packages", lambda pkgs: [])
     monkeypatch.setattr(sys, "argv", ["update_data.py"])
+    # A path left in the environment would be written by every run.
+    monkeypatch.delenv(update_data.SUMMARY_PATH_ENV, raising=False)
     return update_data.main
 
 
@@ -450,13 +452,40 @@ def test_failed_updater_fails_the_run_before_the_manifest_and_summary(
         refresh()
 
     assert exit_info.value.code == 1
-    assert "  eclipses     OK\n  stars        FAILED\n" in (
-        capsys.readouterr().out
-    )
+    out = capsys.readouterr().out
+    assert "  eclipses     OK\n  stars        FAILED\n" in out
+    assert "This run changed" not in out
     assert sorted(p.name for p in data_dir.iterdir()) == [
         "eclipses.json",
         "stars.json",
     ]
+
+
+@pytest.mark.parametrize("failing", ["eclipses", "stars"])
+def test_failure_after_a_file_changed_says_to_restore_the_data(
+    refresh, data_dir, monkeypatch, capsys, failing
+):
+    """The stars updater adds a star, and it or the eclipse updater fails.
+
+    A second run would find stars.json as the first left it and take
+    it as unchanged.
+    """
+    add_a_star = update_data._run_updater
+
+    def run_updater(updater):
+        add_a_star(updater)
+        return updater.name != failing
+
+    monkeypatch.setattr(update_data, "_run_updater", run_updater)
+
+    with pytest.raises(SystemExit) as exit_info:
+        refresh()
+
+    assert exit_info.value.code == 1
+    assert (
+        "This run changed: stars.json\nRestore data/ before running again"
+    ) in capsys.readouterr().out
+    assert not (data_dir / "manifest.json").exists()
 
 
 def test_named_updater_runs_alone(refresh, data_dir, monkeypatch):
@@ -487,6 +516,24 @@ def test_unknown_updater_is_refused_with_the_names_to_choose_from(
     assert "Unknown updater: 'moons'\nAvailable: eclipses, stars\n" in (
         capsys.readouterr().out
     )
+
+
+def test_second_argument_is_refused_with_the_names_to_choose_from(
+    refresh, monkeypatch, capsys
+):
+    ran = []
+    monkeypatch.setattr(update_data, "_run_updater", ran.append)
+    monkeypatch.setattr(sys, "argv", ["update_data.py", "eclipses", "stars"])
+
+    with pytest.raises(SystemExit) as exit_info:
+        refresh()
+
+    assert exit_info.value.code == 1
+    assert (
+        "Too many arguments: name one updater, or none.\n"
+        "Available: eclipses, stars\n"
+    ) in capsys.readouterr().out
+    assert ran == []
 
 
 @pytest.mark.parametrize(

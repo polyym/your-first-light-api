@@ -10,11 +10,11 @@ import time
 from collections.abc import Awaitable, Callable
 
 from fastapi import Request
-from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
 from first_light.constants import IPV6_CALLER_PREFIX, RATE_LIMIT_SECONDS
 from first_light.web.client_ip import client_ip
+from first_light.web.errors import too_many_requests
 from first_light.web.routes import FIRST_LIGHT_PATHS, routed_path
 
 # Caller to the time of its last request that counts, on the monotonic
@@ -46,17 +46,7 @@ async def rate_limit(
     if last is not None and now - last < RATE_LIMIT_SECONDS:
         wait = RATE_LIMIT_SECONDS - (now - last)
         # Rounded up, so a client that waits the time stated is let in.
-        # Clients read the first number in the sentence: keep it first.
-        return JSONResponse(
-            status_code=429,
-            content={
-                "detail": (
-                    f"Rate limited. Please wait {math.ceil(wait * 10) / 10} "
-                    f"seconds before trying again."
-                ),
-            },
-            headers={"Retry-After": str(math.ceil(wait))},
-        )
+        return too_many_requests("Rate limited.", math.ceil(wait * 10) / 10)
 
     # Recorded before the request runs, so that concurrent requests from
     # one caller cannot all pass the check at once.

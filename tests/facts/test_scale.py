@@ -44,7 +44,8 @@ def test_light_sphere_for_a_fixed_lifetime() -> None:
 @pytest.mark.parametrize(
     ("birth", "expected"),
     [
-        # radius_km ends in a digit that plain-float rounding gets wrong.
+        # radius_km ends in a digit that numpy's rounding moves one float
+        # step away from the exact value; plain-float rounding would not.
         pytest.param(
             date(2007, 8, 4),
             {
@@ -147,7 +148,7 @@ def test_cosmic_journey_for_a_fixed_lifetime() -> None:
         "earth_distance_around_sun_km": 36_333_220_419.14,
         "earth_orbits_completed": 38.66,
         "galactic_distance_km": 280_612_514_990.0,
-        "galactic_orbit_degrees": 0.000062,
+        "galactic_orbit_degrees": 0.0000618579,
         "great_attractor_distance_km": 732_032_647_800.0,
         "universe_expansion_percent": 2.768e-7,
     }

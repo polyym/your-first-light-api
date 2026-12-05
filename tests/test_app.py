@@ -2,8 +2,8 @@
 
 BIG = "/v1/big-endian-first-light"
 ACCEPTS_GZIP = {"Accept-Encoding": "gzip"}
-# The 7,831-byte answer to the first of these is over GZIP_MINIMUM_BYTES;
-# the 664-byte answer to the second is under it.
+# The answer to the first of these is well over GZIP_MINIMUM_BYTES; the
+# 664-byte answer to the second is under it.
 TWENTY_FIVE_STARS = {
     "birthday": "1988-03-21",
     "as_of": "2026-11-18",

@@ -1,7 +1,5 @@
 """The checks that fail the run rather than write a wrong catalogue."""
 
-import json
-
 import pytest
 
 from tools.updaters.stars.curated import (
@@ -19,7 +17,6 @@ from tools.updaters.stars.validate import (
     find_positional_duplicates,
     validate_catalogue,
 )
-from tools.updaters.stars.write import STARS_PATH
 
 
 @pytest.mark.parametrize(
@@ -141,19 +138,12 @@ def test_validate_catalogue_fails_on_positional_dup(make_star):
     assert "Gl 780" in errors[0]
 
 
-def test_no_positional_duplicates_in_shipped_catalogue():
-    stars = json.loads(STARS_PATH.read_text(encoding="utf-8"))
-    pairs = find_positional_duplicates(stars)
-    sample = [(stars[i]["name"], stars[j]["name"]) for i, j, _ in pairs[:5]]
-    assert not pairs, f"{len(pairs)} positional duplicates, e.g. {sample}"
-
-
 def test_healthy_fetch_counts_pass():
     assert (
         check_fetch_counts({"hipparcos": 6497, "gliese": 3148, "gaia": 48418})
         == []
     )
-    assert check_fetch_counts({"exoplanet_archive": 5643}) == []
+    assert check_fetch_counts({"exoplanet_archive": 10282}) == []
 
 
 def test_fetch_exactly_at_its_floor_passes():
@@ -176,7 +166,8 @@ def test_failed_sources_are_rejected():
 
 
 def test_thin_exoplanet_archive_is_rejected():
-    errors = check_fetch_counts({"exoplanet_archive": 0})
+    """5,643 keys, little over half the 10,282 of December 2026."""
+    errors = check_fetch_counts({"exoplanet_archive": 5643})
     assert len(errors) == 1
     assert "exoplanet_archive" in errors[0]
 
@@ -327,16 +318,17 @@ def test_override_on_wrong_star_is_flagged(make_star):
 
 
 def test_override_on_right_star_passes(make_star):
+    """Kapteyn's Star at the distance of its 2007 HIPPARCOS parallax."""
     s = make_star(
         "Kapteyn's Star",
-        12.8308,
+        12.7574,
         77.9191,
         -45.0184,
         source="hipparcos",
         hip=24186,
     )
     apply_overrides([s])
-    assert s["distance_ly"] == 12.777
+    assert s["distance_ly"] == 12.8308
     assert not [
         e for e in validate_catalogue([s]) if e.startswith("OVERRIDE_MISMATCH")
     ]

@@ -12,8 +12,8 @@ _MAX_ORDINAL = date.max.toordinal()
 def format_arrival_date(base: date, days_after: float) -> str:
     """Formats the calendar date a number of days after ``base``.
 
-    Plain date arithmetic, about 75 times cheaper than an astropy
-    ``Time`` per star, which matters for a list of 50,000 stars.
+    Plain date arithmetic, far cheaper than an astropy ``Time`` per
+    star, which matters for a list of 50,000 stars.
 
     Args:
         base: The starting date.

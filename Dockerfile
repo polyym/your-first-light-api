@@ -1,15 +1,17 @@
 # Both images are pinned by digest, and Dependabot proposes updates to
 # each. uv comes in as a stage of its own, since Dependabot reads only
 # FROM lines.
-FROM ghcr.io/astral-sh/uv:0.13.9@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
 FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90
 
 # Settings for uv, which runs only while the image is built: as build
 # arguments they reach that step and stay out of the image. Dependencies
 # are compiled to bytecode as they are installed. The app writes none at
-# run time, so a cold start would otherwise compile every import, which
-# nearly doubles it on a small instance.
+# run time, so a cold start would otherwise compile each one it imports,
+# which nearly doubles it on a small instance. The Python image ships
+# its standard library without bytecode, so that and src/ are still
+# compiled on each start.
 ARG UV_NO_CACHE=1
 ARG UV_COMPILE_BYTECODE=1
 ARG UV_PYTHON_DOWNLOADS=never
@@ -38,8 +40,11 @@ EXPOSE 8000
 
 # Through a shell so that a platform's PORT is honoured, with exec so
 # that uvicorn is PID 1 and stops on SIGTERM once the requests it has
-# open have ended. Proxy headers are read by the app (web/client_ip.py).
-# uvicorn is left at its default, which takes them from a loopback peer
-# alone. The app logs each request itself, so uvicorn's access log would
+# open have ended. The rate limit and the in-flight limit count within
+# one process, so one worker is stated: uvicorn would otherwise take the
+# number from WEB_CONCURRENCY, which Render may set. Proxy headers are
+# read by the app (web/client_ip.py). uvicorn is left at its default,
+# which takes them from a loopback peer alone unless FORWARDED_ALLOW_IPS
+# is set. The app logs each request itself, so uvicorn's access log would
 # only repeat it.
 CMD ["/bin/sh", "-c", "exec uvicorn first_light.app:app --app-dir src --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --no-access-log"]

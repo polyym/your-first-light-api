@@ -1,6 +1,7 @@
 """Tests for the index, the health check and the three POST endpoints."""
 
 import asyncio
+import inspect
 import json
 import queue
 import threading
@@ -16,6 +17,7 @@ from first_light.facts.catalogues import DATA_DIR
 from first_light.models import (
     BigEndianRequest,
     FirstLightResponse,
+    HealthResponse,
     LittleEndianRequest,
     MiddleEndianRequest,
 )
@@ -151,10 +153,13 @@ MANIFEST = {
 def catalogues(monkeypatch):
     """Replaces the catalogues /health reads with synthetic ones."""
 
-    def install(stars, eclipses, manifest=MANIFEST):
+    def install(stars, eclipses, manifest=MANIFEST, lunar_eclipses=1):
         monkeypatch.setattr(routes, "NEARBY_STARS", [STAR] * stars)
         monkeypatch.setattr(
             routes, "SOLAR_ECLIPSE_DATES", (date(2024, 4, 8),) * eclipses
+        )
+        monkeypatch.setattr(
+            routes, "LUNAR_ECLIPSE_DATES", (date(2024, 3, 25),) * lunar_eclipses
         )
         monkeypatch.setattr(routes, "DATA_MANIFEST", manifest)
 
@@ -255,6 +260,31 @@ def test_health_counts_the_solar_eclipses_in_the_shipped_catalogue(client):
     )
 
 
+def test_health_is_503_without_lunar_eclipses(client, catalogues):
+    """eclipses_loaded counts the solar eclipses alone."""
+    catalogues(3, 2, lunar_eclipses=0)
+    response = client.get("/health")
+    assert response.status_code == 503
+    body = response.json()
+    assert (body["status"], body["stars_loaded"], body["eclipses_loaded"]) == (
+        "degraded",
+        3,
+        2,
+    )
+
+
+def test_health_answer_fits_its_documented_schema(client):
+    """The endpoint builds its answer by hand, not through the model."""
+    body = client.get("/health").json()
+    assert HealthResponse(**body).model_dump(exclude_none=True) == body
+
+
+@pytest.mark.parametrize("endpoint", [routes.index, routes.health])
+def test_index_and_health_run_on_the_event_loop(endpoint):
+    """FastAPI runs an endpoint that is not a coroutine in a thread pool."""
+    assert inspect.iscoroutinefunction(endpoint)
+
+
 def test_head_health_is_503_when_a_catalogue_is_empty(client, catalogues):
     catalogues(0, 2)
     assert client.head("/health").status_code == 503
@@ -330,7 +360,9 @@ def test_schema_documents_every_answer_to_a_post(client, path):
         ),
         "429": (
             "#/components/schemas/RateLimitResponse",
-            "Rate limited: one successful request every 30 s for each caller.",
+            "Rate limited: one successful request every 30 s for each "
+            "caller. Or server busy: too many requests are already waiting "
+            "for their turn.",
         ),
         "500": (
             "#/components/schemas/ErrorResponse",
@@ -374,6 +406,30 @@ def test_post_paths_refuse_get(client, path):
     assert response.status_code == 405
     assert response.headers["allow"] == "POST"
     assert response.json() == {"detail": "Method Not Allowed"}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/health/", None),
+        ("POST", f"{BIG}/", {"birthday": "1998-11-15"}),
+    ],
+    ids=["health", "endpoint"],
+)
+def test_trailing_slash_redirects_to_the_path_without_it(
+    client, method, path, body
+):
+    """A caller that adds a slash gets the normal answer by following.
+
+    The redirect is a 307, so a POST is sent again with its body.
+    """
+    redirect = client.request(method, path, json=body, follow_redirects=False)
+    assert redirect.status_code == 307
+    assert redirect.headers["location"] == (
+        f"http://testserver{path.removesuffix('/')}"
+    )
+
+    assert client.request(method, path, json=body).status_code == 200
 
 
 @pytest.mark.parametrize("root_path", ["", "/x", "/x/", "/v1"])
@@ -512,6 +568,34 @@ def test_left_out_categories_and_star_limit_mean_all_and_500(
     client.post(path, json={"birthday": birthday})
     [(_, _, categories, star_limit)] = compute_calls
     assert (categories, star_limit) == (EVERY_CATEGORY, 500)
+
+
+@pytest.mark.parametrize(
+    ("path", "birthday"),
+    [(BIG, "1998-11-15"), (MIDDLE, "11/15/1998"), (LITTLE, "15/11/1998")],
+    ids=["big-endian", "middle-endian", "little-endian"],
+)
+def test_null_categories_mean_all(client, compute_calls, path, birthday):
+    client.post(path, json={"birthday": birthday, "categories": None})
+    [(_, _, categories, _)] = compute_calls
+    assert categories == EVERY_CATEGORY
+
+
+@pytest.mark.parametrize(
+    ("path", "birthday"),
+    [(BIG, "1998-11-15"), (MIDDLE, "11/15/1998"), (LITTLE, "15/11/1998")],
+    ids=["big-endian", "middle-endian", "little-endian"],
+)
+def test_unknown_request_field_is_ignored(
+    client, compute_calls, path, birthday
+):
+    """Such as a misspelt as_of, which then counts as left out."""
+    response = client.post(
+        path, json={"birthday": birthday, "asof": "2026-04-11"}
+    )
+    assert response.status_code == 200
+    [(birth, *_)] = compute_calls
+    assert birth == date(1998, 11, 15)
 
 
 class BlockingCompute:

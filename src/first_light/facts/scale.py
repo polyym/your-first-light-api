@@ -66,7 +66,7 @@ def add_cosmic_journey(result: FirstLightResponse, life: Lifetime) -> None:
         earth_orbits_completed=round(life.years, 2),
         galactic_distance_km=round(_galactic_km(life), 2),
         galactic_orbit_degrees=round(
-            (life.years / (GALACTIC_ORBITAL_PERIOD_MYR * 1e6)) * 360, 6
+            (life.years / (GALACTIC_ORBITAL_PERIOD_MYR * 1e6)) * 360, 10
         ),
         great_attractor_distance_km=round(
             GREAT_ATTRACTOR_SPEED_KM_S * life.seconds, 2
@@ -129,7 +129,8 @@ def add_universe_perspective(
 
 def _radius_km(life: Lifetime) -> float:
     # A numpy float, a subclass of float. Converting it would change how
-    # round() treats the last digit of a 15-digit number.
+    # round() treats the last digit of a 15-digit number. That digit is
+    # float noise, kept so that recorded answers do not change.
     radius_km: float = (life.years * u.lyr).to(u.km).value
     return radius_km
 

@@ -60,6 +60,11 @@ def encode(payload):
             "application/x-www-form-urlencoded",
             "Content-Type must be application/json.",
         ),
+        (
+            encode(VALID),
+            "text/x+json",
+            "Content-Type must be application/json.",
+        ),
         (encode(VALID), None, "Content-Type must be application/json."),
         (b"", "text/plain", "Request body is required."),
         (encode({"as_of": "2026-11-18"}), JSON, "birthday: Field required"),
@@ -118,6 +123,7 @@ def encode(payload):
         "array-as-json-with-parameters",
         "text-plain",
         "form",
+        "plus-json-outside-application",
         "no-content-type",
         "empty-body-as-text-plain",
         "missing-field",
@@ -203,6 +209,34 @@ def test_over_long_date_is_refused_before_it_is_parsed(
 )
 def test_values_at_the_limits_are_accepted(client, changes):
     assert client.post(BIG, json={**VALID, **changes}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/nope", "/redoc", "/docs/oauth2-redirect"],
+    ids=["unknown-path", "redoc", "oauth2-redirect"],
+)
+def test_path_that_is_not_served_is_a_json_404_with_cors(client, path):
+    response = client.get(path, headers={"Origin": "https://example.org"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
+    assert response.headers["access-control-allow-origin"] == "*"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "bodies", "status"),
+    [
+        ("GET", "/nope", [None], 404),
+        ("POST", BIG, [{"birthday": 19981115}], 422),
+        ("POST", BIG, [VALID, VALID], 429),
+    ],
+    ids=["not-found", "unprocessable", "rate-limited"],
+)
+def test_error_is_sent_as_json(client, method, path, bodies, status):
+    for body in bodies:
+        response = client.request(method, path, json=body)
+    assert response.status_code == status
+    assert response.headers["content-type"] == JSON
 
 
 def test_422_carries_cors(client):
@@ -332,6 +366,11 @@ def test_unexpected_error_is_a_plain_500(failing_client):
     response = failing_client.post(BIG, json=VALID)
     assert response.status_code == 500
     assert response.json() == {"detail": "An unexpected error occurred."}
+
+
+def test_500_is_sent_as_json(failing_client):
+    response = failing_client.post(BIG, json=VALID)
+    assert response.headers["content-type"] == JSON
 
 
 @pytest.mark.parametrize(

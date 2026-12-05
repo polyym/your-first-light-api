@@ -19,8 +19,8 @@ NAKED_EYE_MAG_LIMIT = 6.5
 # How far a star's distance may be from someone's age for it to be
 # their birthday star.
 BIRTHDAY_STAR_TOLERANCE_LY = 2.0
-# The share of known exoplanets that are rocky and in the conservative
-# habitable zone, from Kepler's statistics.
+# A rough share of the known exoplanets to count as rocky and in the
+# habitable zone.
 HABITABLE_FRACTION = 0.07
 
 SPECTRAL_CLASSES = {

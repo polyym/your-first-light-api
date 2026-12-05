@@ -17,9 +17,13 @@ G_TO_V_MAX_BP_RP = 5.0
 
 # Absolute magnitudes are apparent magnitudes at this distance.
 ABSOLUTE_MAGNITUDE_DISTANCE_PC = 10
-# Fainter than this, Gaia's BP-RP colours are too uncertain to give a
-# class: most such rows within the catalogue's reach have a colour and
-# absolute magnitude that fit no star.
+# Fainter than this, no class is estimated from colour. The limit
+# alone leaves 268 rows without an estimate. By colour and magnitude
+# 248 of them fit class M, and of the 82 that SIMBAD gives a spectral
+# type, 25 are L. The other 20 fit a white dwarf, and SIMBAD counts 16
+# as white dwarfs and 3 as candidates. These counts, and those below,
+# are of the Gaia DR3 rows the updater keeps (gaia.fetch_gaia), set
+# against SIMBAD's object and spectral types of December 2026.
 MAX_COLOUR_G_MAG = 19.0
 # Bluer than this and fainter than WHITE_DWARF_MIN_ABS_G_MAG in
 # absolute G is far below the main sequence: a white dwarf. The white
@@ -28,12 +32,11 @@ WHITE_DWARF_MAX_BP_RP = 1.0
 WHITE_DWARF_MIN_ABS_G_MAG = 10.0
 WHITE_DWARF_MAX_ABS_G_MAG = 16.5
 # Cool white dwarfs run on to this colour, at absolute G fainter than
-# COOL_WHITE_DWARF_MIN_ABS_G_MAG, where so does a distant star whose
-# parallax is spurious, so they are estimated only from a parallax of
-# at least STRONG_PARALLAX_SNR standard errors. Of 582 such rows in
-# Gaia DR3 within 160 ly, SIMBAD's object types (November 2026) count
-# 558 as white dwarfs; of 123 with weaker parallaxes, they count 2,
-# and SIMBAD does not know 111.
+# COOL_WHITE_DWARF_MIN_ABS_G_MAG, and are estimated only from a
+# parallax of at least STRONG_PARALLAX_SNR standard errors. Of the
+# 578 such rows no fainter than MAX_COLOUR_G_MAG with one, SIMBAD
+# counts 543 as white dwarfs; of the 6 with a weaker one, it counts
+# none as a white dwarf and does not know 3.
 COOL_WHITE_DWARF_MAX_BP_RP = 2.0
 COOL_WHITE_DWARF_MIN_ABS_G_MAG = 12.0
 STRONG_PARALLAX_SNR = 50
@@ -53,14 +56,11 @@ _RED_DWARF_MIN_BP_RP = dict(_CLASS_MAX_BP_RP)["K"]
 # The faintest red dwarf in Pecaut and Mamajek's table (version
 # 2022.04.16), M9.5V. Their brown dwarfs run on from 16.60 (L0V) to
 # 18.50 (L5V); T dwarfs, fainter still, are rarely seen by Gaia, whose
-# colours cannot tell the two apart, so an estimate calls both L.
-# Distant stars with spurious parallaxes land there too, so a brown
-# dwarf is estimated only from a parallax of at least
-# STRONG_PARALLAX_SNR standard errors, and a red star that faint with
-# a weaker one gets no estimate. Of 440 such red rows in Gaia DR3
-# within 160 ly with a strong parallax, SIMBAD's object types count 289
-# as brown dwarfs, and 19 carry an M type; of 1,536 with weaker
-# parallaxes, they count 160, and SIMBAD does not know 1,142.
+# colours cannot tell the two apart, so an estimate calls both L. Of
+# the 807 red rows that faint, SIMBAD gives 470 a spectral type: 439
+# are L or T, and 28 are M, of M8.9 or later. The 369 rows with a
+# parallax under STRONG_PARALLAX_SNR standard errors fare no worse:
+# of the 163 with a type, 155 are L or T.
 FAINTEST_RED_DWARF_ABS_G_MAG = 16.40
 
 # The absolute V magnitudes of each class's dwarfs, from the brightest
@@ -85,10 +85,10 @@ SPECTRAL_TYPE_MARGIN_MAG = 2.0
 # brighter still.
 GIANT_FAINTEST_ABS_V_MAG = 2.0
 
-# Catalogue spectral types that stand for "no type". The class letters
-# of the HIPPARCOS "O...", "WN..." and "R..." belong to luminous stars,
-# none of them within the catalogue's reach.
-_PLACEHOLDER_TYPES = ("R...", "O...", "WN...", "...")
+# The HIPPARCOS type that stands for "no type" under a class letter: no
+# O star is within the catalogue's reach. Its other placeholders,
+# "R...", "WN..." and "...", start with no class letter.
+_PLACEHOLDER_TYPE = "O..."
 # A giant luminosity class (I, II or III) anywhere in a type.
 _GIANT_CLASS = re.compile(r"I{1,3}(?!V)")
 # A giant luminosity class where the API reads one to label the star a
@@ -98,6 +98,14 @@ _GIANT_CLASS = re.compile(r"I{1,3}(?!V)")
 GIANT_LUMINOSITY_TYPE = re.compile(
     r"[A-Z][0-9.]*(?:[/-][A-Z]?[0-9.]*)?(?:m[A-Z][0-9.]*)?\s*I{1,3}(?!V)"
 )
+# The class letters and subdwarf prefixes the API reads a type by. They
+# repeat the keys of first_light.facts.stars.SPECTRAL_CLASSES and its
+# SUBDWARF_PREFIXES, and a test keeps them equal, for the same reason.
+# A type that starts with none of them names no class the API knows:
+# the API would serve "Se", the HIPPARCOS type of HIP 14555, as
+# "Other (S)", under the letter of its subdwarf label.
+CLASS_LETTERS = frozenset("OBAFGKMLTYD")
+SUBDWARF_PREFIXES = ("sd", "esd", "usd")
 
 
 class SpectralTypeFixes(NamedTuple):
@@ -118,8 +126,9 @@ def gaia_g_to_v(gmag: float, bp_rp: float | None) -> float | None:
 
     Uses the Gaia DR3 photometric relation (Riello et al. 2021),
     ``G - V = -0.02704 + 0.01424x - 0.2156x^2 + 0.01426x^3`` with
-    ``x = BP-RP``. G can be up to about 1.5 mag brighter than V for red
-    stars, so a raw G in the V-band field inflates naked-eye counts.
+    ``x = BP-RP``. G is brighter than V for red stars, by 3.6 mag at
+    the red end of the relation's range, so a raw G in the V-band field
+    inflates naked-eye counts.
 
     Returns:
         The estimated V magnitude, or ``None`` when the colour is
@@ -155,16 +164,14 @@ def estimate_spectral_class(
     in ``star_type_breakdown``.
 
     A red star fainter in absolute G than the faintest red dwarf is a
-    brown dwarf, ``"L (est)"``, when its parallax is at least
-    ``STRONG_PARALLAX_SNR`` standard errors, and gets no estimate
-    otherwise. That rests on the magnitude, not the colour, so it holds
-    at any G. Any other estimate takes the star for a dwarf or a white
-    dwarf, so there is none for a star fainter than
+    brown dwarf, ``"L (est)"``. That rests on the magnitude, not the
+    colour, so it holds at any G. Any other estimate takes the star for
+    a dwarf or a white dwarf, so there is none for a star fainter than
     ``MAX_COLOUR_G_MAG``, one fainter than the white dwarf sequence, or
     one whose absolute V magnitude is more than
     ``SPECTRAL_TYPE_MARGIN_MAG`` outside the ``DWARF_ABS_V_MAG`` range
     of the class its colour gives. A cool white dwarf, redder than
-    ``WHITE_DWARF_MAX_BP_RP``, also needs a parallax of
+    ``WHITE_DWARF_MAX_BP_RP``, needs a parallax of at least
     ``STRONG_PARALLAX_SNR`` standard errors.
 
     Returns:
@@ -176,7 +183,7 @@ def estimate_spectral_class(
     abs_g = absolute_magnitude(gmag, dist_ly)
     strong = parallax_snr is not None and parallax_snr >= STRONG_PARALLAX_SNR
     if bp_rp >= _RED_DWARF_MIN_BP_RP and abs_g > FAINTEST_RED_DWARF_ABS_G_MAG:
-        return "L (est)" if strong else ""
+        return "L (est)"
     if gmag > MAX_COLOUR_G_MAG:
         return ""
     if abs_g > WHITE_DWARF_MIN_ABS_G_MAG and (
@@ -221,7 +228,10 @@ def contradicts_magnitude(spectral_type: str, abs_v: float) -> bool:
     subgiants and giants whose type omits the luminosity class. And no
     star more than ``SPECTRAL_TYPE_MARGIN_MAG`` fainter than any giant
     has a type naming a giant luminosity class: the HIPPARCOS "K1III(p)"
-    of AB Doradus, a K dwarf, would make the API call it a giant.
+    of AB Doradus, a K dwarf, would make the API call it a giant. A
+    supergiant (class I) is several magnitudes brighter than the
+    faintest giant, so its type gets no margin: HIP 102531, at absolute
+    V 2.38, is no "A2Ia+...".
 
     A type whose first letter is not a class in ``DWARF_ABS_V_MAG`` is
     never contradicted: subdwarfs ("sd..."), white dwarfs ("D...")
@@ -233,11 +243,14 @@ def contradicts_magnitude(spectral_type: str, abs_v: float) -> bool:
     brightest, faintest = limits
     if abs_v > faintest + SPECTRAL_TYPE_MARGIN_MAG:
         return True
-    if (
-        GIANT_LUMINOSITY_TYPE.match(spectral_type)
-        and abs_v > GIANT_FAINTEST_ABS_V_MAG + SPECTRAL_TYPE_MARGIN_MAG
-    ):
-        return True
+    giant = GIANT_LUMINOSITY_TYPE.match(spectral_type)
+    if giant:
+        # The match ends with the luminosity class: II or III, or the
+        # single I of a supergiant.
+        supergiant = not giant.group().endswith("II")
+        margin = 0.0 if supergiant else SPECTRAL_TYPE_MARGIN_MAG
+        if abs_v > GIANT_FAINTEST_ABS_V_MAG + margin:
+            return True
     return (
         spectral_type[0] == "M"
         and not _GIANT_CLASS.search(spectral_type)
@@ -260,10 +273,14 @@ def normalise_spectral_type(sp: str) -> str:
     """Rewrites a catalogue spectral type in the form the API reads.
 
     Collapses repeated spaces, drops the archaic dwarf prefix ("dM5.5e"
-    to "M5.5e") and the trailing "J" binary flag, clears placeholders
-    such as "R...", and upper-cases class letters ("k-m" to "K-M",
-    "m+" to "M+"). A leading "s" or "d" stays lower-case, since it
-    starts a luminosity prefix such as the "sd" of "sdM1".
+    to "M5.5e") and the trailing "J" binary flag, clears the
+    placeholder "O...", and upper-cases class letters ("k-m" to "K-M",
+    "m+" to "M+"). A leading "s" or "d", or one of
+    ``SUBDWARF_PREFIXES``, stays lower-case, since it starts a
+    luminosity prefix such as the "sd" of "sdM1". A type that then
+    starts with neither one of ``CLASS_LETTERS`` nor one of
+    ``SUBDWARF_PREFIXES`` is cleared as well, as the placeholder "R..."
+    is.
     """
     while "  " in sp:
         sp = sp.replace("  ", " ")
@@ -272,13 +289,22 @@ def normalise_spectral_type(sp: str) -> str:
     sp = sp.rstrip()
     if sp.endswith("J"):
         sp = sp[:-1].rstrip()
-    if sp in _PLACEHOLDER_TYPES:
+    if sp == _PLACEHOLDER_TYPE:
         sp = ""
     if len(sp) == 3 and sp[1] == "-" and sp[0].isalpha() and sp[2].isalpha():
         sp = sp.upper()
-    if sp and sp[0].islower() and sp[0] not in "sd":
+    if (
+        sp
+        and sp[0].islower()
+        and sp[0] not in "sd"
+        and not sp.startswith(SUBDWARF_PREFIXES)
+    ):
         sp = sp[0].upper() + sp[1:]
-    return sp
+    # The API reads a subdwarf prefix first, then the first letter in
+    # upper case.
+    if sp.startswith(SUBDWARF_PREFIXES) or sp[:1].upper() in CLASS_LETTERS:
+        return sp
+    return ""
 
 
 def fix_spectral_types(stars: list[Star]) -> SpectralTypeFixes:

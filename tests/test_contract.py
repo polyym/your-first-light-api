@@ -1,6 +1,7 @@
 """What clients, above all the UI, rely on from the real app and data."""
 
 import re
+from collections.abc import Iterator
 from datetime import date
 from typing import Any
 
@@ -118,6 +119,33 @@ OBJECT_FIELDS_THE_UI_READS: dict[str, dict[str, type]] = {
         "total_eclipses": float,
     },
 }
+# Every field a typed client decodes as a whole number or as a flag.
+# JSON must give these as 12 and true, never as 12.0 or 1.
+INTEGER_FIELDS = frozenset(
+    {
+        "age_days",
+        "age_hours",
+        "age_minutes",
+        "age_seconds",
+        "leap_years_lived_through",
+        "full_moons_since_birth",
+        "stars_reached",
+        "naked_eye_stars_reached",
+        "stars_reached_this_year",
+        "known_exoplanets",
+        "estimated_exoplanets",
+        "potentially_habitable",
+        "estimated_heartbeats",
+        "estimated_breaths",
+        "estimated_blinks",
+        "solar_eclipses",
+        "lunar_eclipses",
+        "total_eclipses",
+    }
+)
+BOOLEAN_FIELDS = frozenset(
+    {"naked_eye_visible", "matches_zodiac_sign", "was_launched_before_birth"}
+)
 
 
 class _FrozenClock:
@@ -159,6 +187,20 @@ def _wait_read_by_ui(response: Response) -> float:
 
 def _is_json_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _values_by_field(
+    body: object, field: str = ""
+) -> Iterator[tuple[str, Any]]:
+    """Gives each value in a body that is no object or list, by field name."""
+    if isinstance(body, dict):
+        for name, value in body.items():
+            yield from _values_by_field(value, name)
+    elif isinstance(body, list):
+        for value in body:
+            yield from _values_by_field(value, field)
+    else:
+        yield field, body
 
 
 def _is_iso_date(value: object) -> bool:
@@ -354,6 +396,28 @@ def test_ui_request_gets_every_field_the_ui_reads_inside_an_object(
     ]
     assert objects
     assert wrong == []
+
+
+def test_integers_and_booleans_keep_their_json_type(
+    ui_body: dict[str, Any],
+) -> None:
+    values = list(_values_by_field(ui_body))
+    wrong = [
+        (field, value)
+        for field, value in values
+        if (field in INTEGER_FIELDS and type(value) is not int)
+        or (field in BOOLEAN_FIELDS and type(value) is not bool)
+    ]
+
+    assert INTEGER_FIELDS | BOOLEAN_FIELDS <= {field for field, _ in values}
+    assert wrong == []
+
+
+def test_class_breakdown_counts_are_json_integers(
+    ui_body: dict[str, Any],
+) -> None:
+    counts = ui_body["star_type_breakdown"].values()
+    assert {type(count) for count in counts} == {int}
 
 
 def test_ui_request_lists_stars_the_ui_can_draw(

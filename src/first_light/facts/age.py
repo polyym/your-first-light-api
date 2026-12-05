@@ -19,7 +19,9 @@ from first_light.models import FirstLightResponse, PlanetaryAge
 # far less than this.
 ELAPSED_SECONDS_SLACK = 0.001
 
-# Orbital periods in Earth days.
+# Sidereal orbital periods in Earth days, from NASA's planetary fact
+# sheets, with the Julian year for Earth. Uranus and Neptune are within
+# 0.02% of the sheets' 30,685.4 and 60,189.0.
 PLANET_YEAR_DAYS = {
     "Mercury": 87.97,
     "Venus": 224.7,
@@ -69,8 +71,8 @@ def measure_lifetime(birth: date, as_of: date) -> Lifetime:
     astropy subtracts UTC instants on the atomic time scale, so years
     and seconds are physical time and include every leap second in
     between. Days come from calendar arithmetic instead: a truncated
-    physical day count would come up one short if a negative leap
-    second were ever inserted.
+    physical day count is one too few for a short span across 1 August
+    1961 or 1 February 1968, when UTC was stepped forward.
     """
     elapsed = Time(as_of.isoformat(), format="iso") - Time(
         birth.isoformat(), format="iso"

@@ -1,18 +1,20 @@
 """HIPPARCOS: bright stars, with Gaia DR3's distance where it is sound.
 
 The rows come from the ESA Gaia archive, which holds both HIPPARCOS
-reductions and Gaia DR3's own match of each HIPPARCOS star, so the
-archive joins them. Positions, proper motions and parallaxes are those of
-the 2007 reduction (van Leeuwen 2007), whose parallaxes are several
-times more precise for bright stars than the 1997 catalogue's. V
-magnitudes and spectral types are the 1997 catalogue's, as the 2007
-reduction has neither.
+reductions and Gaia DR3's own match of each HIPPARCOS star. The archive
+is asked for them in parts, which are joined here: one query for whole
+rows can outlast the 60 s it gives an anonymous job. Positions, proper
+motions and parallaxes are those of the 2007 reduction (van Leeuwen
+2007), whose parallaxes are several times more precise for bright stars
+than the 1997 catalogue's. V magnitudes and spectral types are the 1997
+catalogue's, as the 2007 reduction has neither.
 """
 
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
-from astropy.table import unique, vstack
+from astropy.table import join, vstack
 
 from tools.updaters.stars.astrometry import (
     HIPPARCOS_EPOCH_JD,
@@ -44,6 +46,12 @@ NEW_REDUCTION_TABLE = "public.hipparcos_newreduction"
 MAIN_CATALOGUE_TABLE = "public.hipparcos"
 # Gaia DR3's match of each HIPPARCOS star, one row per star.
 BEST_NEIGHBOUR_TABLE = "gaiadr3.hipparcos2_best_neighbour"
+# Ranges of HIP number, each from above one bound to the next; the last
+# bound is the largest HIP number. The archive sends an anonymous job
+# 50,000 rows at most, and the 1997 catalogue has 118,218. It also
+# stops the job after 60 s: the Gaia matches of all the stars near the
+# cut can take it that long to find, and those of one range about half.
+HIP_RANGE_BOUNDS = (0, 40_000, 80_000, 120_416)
 # A star whose 2007 parallax is within this many standard errors of the
 # cut may still be inside it, and its Gaia DR3 row, matched in the
 # merge, then decides: beta Leporis is 160.4 ly away by HIPPARCOS and
@@ -54,7 +62,7 @@ EDGE_PARALLAX_ERRORS = 3
 # 160 ly that Gaia DR3 matches, 14 differ by more, all by over 3 mag:
 # faint neighbours of bright stars that Gaia measures poorly.
 HIPPARCOS_GAIA_MAX_MAG_DIFF = 2.0
-_COLUMNS = (
+_STAR_COLUMNS = (
     "n.hip",
     "n.ra",
     "n.dec",
@@ -62,8 +70,8 @@ _COLUMNS = (
     "n.pm_de",
     "n.plx",
     "n.e_plx",
-    "h.vmag",
-    "h.sptype",
+)
+_MATCH_COLUMNS = (
     "b.source_id",
     "g.parallax",
     "g.parallax_error",
@@ -71,43 +79,103 @@ _COLUMNS = (
     "g.phot_g_mean_mag",
     "g.bp_rp",
 )
+_MAIN_CATALOGUE_COLUMNS = ("h.hip", "h.vmag", "h.sptype")
+# A star of the 2007 reduction with its Gaia DR3 match. An outer join
+# would keep the stars with no match, but the archive is much slower
+# over one.
+_MATCHED_STARS = (
+    f"FROM {NEW_REDUCTION_TABLE} AS n "
+    f"JOIN {BEST_NEIGHBOUR_TABLE} AS b ON b.original_ext_source_id = n.hip "
+    f"JOIN {GAIA_TABLE} AS g ON g.source_id = b.source_id"
+)
+# What the parts of ``archive_queries`` are called in warnings, and the
+# answer to ``only_by_gaia_query``.
+_PART_LABELS = (
+    "HIPPARCOS (2007 parallax)",
+    "HIPPARCOS (Gaia match)",
+    "HIPPARCOS (Gaia parallax)",
+    "HIPPARCOS (1997 catalogue)",
+)
+_ONLY_BY_GAIA_LABEL = "HIPPARCOS (inside by Gaia alone)"
 
 
-def archive_queries(min_parallax: float) -> list[tuple[str, str]]:
-    """The ADQL for every star that may have a larger parallax in mas.
+def archive_queries(min_parallax: float) -> list[list[tuple[str, str]]]:
+    """The ADQL for the stars that may have a larger parallax in mas.
 
-    Two queries, each with the query that counts the rows it should
-    return: the stars whose 2007 parallax is within
-    ``EDGE_PARALLAX_ERRORS`` standard errors of it or larger, and those
-    whose Gaia DR3 match has a larger one. One query for both runs for
-    up to about 47 s of the 60 s the archive gives an anonymous job;
-    apart, each takes under half of it. Each row carries the star's
-    match where Gaia has one, and the rows are ordered by HIP number,
-    so every run reads them in the same order.
+    Four parts, each a list of queries, and each query with the one
+    that counts the rows it should return:
+
+    1. The stars whose 2007 parallax is within ``EDGE_PARALLAX_ERRORS``
+       standard errors of it or larger.
+    2. The Gaia DR3 match of each of those that has one, a query for
+       each range of ``HIP_RANGE_BOUNDS``.
+    3. The HIP number of every star whose Gaia DR3 match has a larger
+       parallax.
+    4. The V magnitude and spectral type of every star in the 1997
+       catalogue, a query for each range.
+
+    ``_archive_rows`` joins the answers.
     """
-    by_hipparcos = (
-        f"FROM {NEW_REDUCTION_TABLE} AS n "
-        f"LEFT OUTER JOIN {MAIN_CATALOGUE_TABLE} AS h ON h.hip = n.hip "
-        f"LEFT OUTER JOIN {BEST_NEIGHBOUR_TABLE} AS b "
-        f"ON b.original_ext_source_id = n.hip "
-        f"LEFT OUTER JOIN {GAIA_TABLE} AS g ON g.source_id = b.source_id "
-        f"WHERE n.plx + {EDGE_PARALLAX_ERRORS} * n.e_plx > {min_parallax}"
-    )
-    # From the Gaia side, so the archive can use its index on parallax.
+    near_cut = f"n.plx + {EDGE_PARALLAX_ERRORS} * n.e_plx > {min_parallax}"
+    # From the Gaia side, by its index on parallax. The join is on an
+    # expression that leaves the source ID as it is: joined on the
+    # column itself, the query outlasts the 60 s, and this way it takes
+    # under half of them. It returns the HIP number alone, as reading
+    # the match's columns too takes the archive longer.
     by_gaia = (
         f"FROM {GAIA_TABLE} AS g "
-        f"JOIN {BEST_NEIGHBOUR_TABLE} AS b ON b.source_id = g.source_id "
-        f"JOIN {NEW_REDUCTION_TABLE} AS n ON n.hip = b.original_ext_source_id "
-        f"LEFT OUTER JOIN {MAIN_CATALOGUE_TABLE} AS h ON h.hip = n.hip "
+        f"JOIN {BEST_NEIGHBOUR_TABLE} AS b ON b.source_id = g.source_id + 0 "
         f"WHERE g.parallax > {min_parallax}"
     )
     return [
-        (
-            f"SELECT {', '.join(_COLUMNS)} {rows} ORDER BY n.hip",
-            f"SELECT COUNT(*) {rows}",
-        )
-        for rows in (by_hipparcos, by_gaia)
+        [
+            _query(
+                _STAR_COLUMNS,
+                f"FROM {NEW_REDUCTION_TABLE} AS n WHERE {near_cut}",
+            )
+        ],
+        [
+            _query(
+                ("n.hip", *_MATCH_COLUMNS),
+                f"{_MATCHED_STARS} WHERE {near_cut} AND {hip_range}",
+            )
+            for hip_range in _hip_ranges("n.hip")
+        ],
+        [_query(("b.original_ext_source_id AS hip",), by_gaia)],
+        [
+            _query(
+                _MAIN_CATALOGUE_COLUMNS,
+                f"FROM {MAIN_CATALOGUE_TABLE} AS h WHERE {hip_range}",
+            )
+            for hip_range in _hip_ranges("h.hip")
+        ],
     ]
+
+
+def only_by_gaia_query(hips: list[int]) -> tuple[str, str]:
+    """The ADQL for the stars with these HIP numbers, each with its match.
+
+    They are the stars that the third part of ``archive_queries`` names
+    and the first lacks: Gaia DR3 puts each inside the cut, and the 2007
+    reduction beyond its edge. At 160 ly there are seven.
+    """
+    return _query(
+        (*_STAR_COLUMNS, *_MATCH_COLUMNS),
+        f"{_MATCHED_STARS} WHERE n.hip IN ({', '.join(map(str, hips))})",
+    )
+
+
+def _hip_ranges(column: str) -> list[str]:
+    """The ADQL condition for each range of ``HIP_RANGE_BOUNDS``."""
+    return [
+        f"{column} > {low} AND {column} <= {high}"
+        for low, high in pairwise(HIP_RANGE_BOUNDS)
+    ]
+
+
+def _query(columns: tuple[str, ...], rows: str) -> tuple[str, str]:
+    """The ADQL for some columns of some rows, and for counting the rows."""
+    return f"SELECT {', '.join(columns)} {rows}", f"SELECT COUNT(*) {rows}"
 
 
 def fetch_hipparcos(max_dist_ly: float) -> list[Star]:
@@ -129,22 +197,13 @@ def fetch_hipparcos(max_dist_ly: float) -> list[Star]:
     Gaia row and no other.
 
     Returns:
-        The entries, or an empty list when either query failed.
+        The entries, or an empty list when a query failed.
     """
     min_parallax = min_parallax_mas(max_dist_ly)
     print(f"[1/4] Querying HIPPARCOS (parallax > {min_parallax} mas)...")
-    answers = []
-    for label, (adql, count_adql) in zip(
-        ("HIPPARCOS (2007 parallax)", "HIPPARCOS (Gaia match)"),
-        archive_queries(min_parallax),
-        strict=True,
-    ):
-        answer = query_archive(label, adql, count_adql, "hip")
-        if answer is None:
-            return []
-        answers.append(answer)
-    # Most stars inside the cut are in both answers, as the same row.
-    table = unique(vstack(answers), keys="hip")
+    table = _archive_rows(min_parallax)
+    if table is None:
+        return []
 
     kept: list[int] = []
     matches: list[tuple[str, float] | None] = []
@@ -193,6 +252,57 @@ def fetch_hipparcos(max_dist_ly: float) -> list[Star]:
     matched = sum(1 for m in matches if m)
     print(f"  Found {len(stars)} stars, {matched} with a Gaia DR3 match")
     return stars
+
+
+def _archive_rows(min_parallax: float) -> Any | None:
+    """Asks the archive for the stars of ``archive_queries`` and joins them.
+
+    Returns:
+        A row for each star in HIP order, with its Gaia DR3 match where
+        it has one and its 1997 catalogue row, or ``None`` when a query
+        failed.
+    """
+    parts = []
+    for label, queries in zip(
+        _PART_LABELS, archive_queries(min_parallax), strict=True
+    ):
+        part = _answers(label, queries)
+        if part is None:
+            return None
+        parts.append(part)
+    near_cut, matches, by_gaia, main_catalogue = parts
+    stars = join(near_cut, matches, keys="hip", join_type="left")
+    only_by_gaia = sorted(
+        set(by_gaia["hip"].tolist()) - set(near_cut["hip"].tolist())
+    )
+    if only_by_gaia:
+        more = _answers(_ONLY_BY_GAIA_LABEL, [only_by_gaia_query(only_by_gaia)])
+        if more is None:
+            return None
+        stars = vstack([stars, more])
+    return join(
+        stars,
+        main_catalogue,
+        keys="hip",
+        join_type="left",
+        # The two catalogues describe the HIP number in different words.
+        metadata_conflicts="silent",
+    )
+
+
+def _answers(label: str, queries: list[tuple[str, str]]) -> Any | None:
+    """The archive's answers to some queries as one table.
+
+    Returns:
+        The rows of every answer, or ``None`` when a query failed.
+    """
+    answers = []
+    for adql, count_adql in queries:
+        answer = query_archive(label, adql, count_adql, "hip")
+        if answer is None:
+            return None
+        answers.append(answer)
+    return vstack(answers)
 
 
 def _gaia_match(row: Any, v_mag: float) -> tuple[str, float] | None:

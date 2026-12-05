@@ -9,6 +9,8 @@ from tools.updaters.stars.gaia import (
     archive_count_query,
     archive_query,
     fetch_gaia,
+    nearby_stars_count_query,
+    nearby_stars_query,
 )
 from tools.updaters.stars.validate import (
     MAX_RADIUS_LY,
@@ -66,14 +68,37 @@ _ROWS = {
     "ruwe": [1.085, 0.880, 1.170, 1.051, 1.307, 4.296, 3.61],
 }
 _NO_COLOUR = [False, False, False, True, False, False, False]
-# The rows that become entries.
+# The rows that become entries, which are also the rows the Gaia
+# Catalogue of Nearby Stars lists. The archive stand-in gives its last
+# answer to every later query, so a test that sets one table has the
+# catalogue list all seven rows, and the other rules are seen alone.
 _KEPT = [0, 1, 2, 3, 5]
+# Gaia DR3 6305165514134625024: a source of G 20.4 whose parallax, at
+# 92 standard errors with RUWE 1.02, would make it a brown dwarf 18.7
+# ly away. The catalogue does not list it, and Gaia DR4 gives it a
+# parallax under 1 mas.
+_UNLISTED_ROW = (
+    6305165514134625024,
+    224.976652861,
+    -18.537756411,
+    8.936,
+    -9.868,
+    174.025,
+    1.9006,
+    20.435,
+    1.976,
+    1.024,
+)
 
 
 def _archive_table() -> Table:
     table = Table({name: MaskedColumn(v) for name, v in _ROWS.items()})
     table["bp_rp"].mask = _NO_COLOUR
     return table
+
+
+def _nearby_stars_table() -> Table:
+    return Table({"source_id": [_ROWS["source_id"][i] for i in _KEPT]})
 
 
 def test_query_takes_every_star_inside_160_ly_in_a_fixed_order():
@@ -85,12 +110,29 @@ def test_query_takes_every_star_inside_160_ly_in_a_fixed_order():
     )
 
 
+def test_nearby_stars_query_takes_the_same_cut():
+    assert nearby_stars_query(min_parallax_mas(MAX_RADIUS_LY)) == (
+        "SELECT source_id FROM external.gaiaedr3_gcns_main_1 "
+        "WHERE parallax > 20.38475"
+    )
+    assert nearby_stars_count_query(min_parallax_mas(MAX_RADIUS_LY)) == (
+        "SELECT COUNT(*) FROM external.gaiaedr3_gcns_main_1 "
+        "WHERE parallax > 20.38475"
+    )
+
+
 def test_archive_rows_become_entries(archive, retry_waits):
-    archive.answers = [_archive_table()]
+    archive.answers = [_archive_table(), _nearby_stars_table()]
     stars = fetch_gaia(MAX_RADIUS_LY)
     min_parallax = min_parallax_mas(MAX_RADIUS_LY)
-    assert archive.queries == [archive_query(min_parallax)]
-    assert archive.count_queries == [archive_count_query(min_parallax)]
+    assert archive.queries == [
+        archive_query(min_parallax),
+        nearby_stars_query(min_parallax),
+    ]
+    assert archive.count_queries == [
+        archive_count_query(min_parallax),
+        nearby_stars_count_query(min_parallax),
+    ]
     assert [s["_catalogue_id"] for s in stars] == [
         str(_ROWS["source_id"][i]) for i in _KEPT
     ]
@@ -100,6 +142,28 @@ def test_archive_rows_become_entries(archive, retry_waits):
     assert [s["magnitude_band"] for s in stars][:4] == ["V", "V", "V", "G"]
     assert stars[3]["apparent_magnitude"] == 16.77
     assert check_reference_positions(stars, "gaia") == []
+
+
+def test_row_the_nearby_stars_catalogue_does_not_list_is_left_out(
+    archive, retry_waits, capsys
+):
+    table = _archive_table()
+    table.add_row(_UNLISTED_ROW)
+    archive.answers = [table, _nearby_stars_table()]
+    names = {s["name"] for s in fetch_gaia(MAX_RADIUS_LY)}
+    assert names == {f"Gaia DR3 {_ROWS['source_id'][i]}" for i in _KEPT}
+    out = capsys.readouterr().out
+    # The false brown dwarf, and two rows the other rules also refuse.
+    assert "Dropped 3 rows the Gaia Catalogue of Nearby Stars" in out
+
+
+def test_no_nearby_stars_answer_gives_no_stars(archive, retry_waits, capsys):
+    """Without the catalogue's list, every false neighbour would stay."""
+    archive.answers = [_archive_table(), ConnectionError("timed out")]
+    assert fetch_gaia(MAX_RADIUS_LY) == []
+    assert len(archive.queries) == 1 + FETCH_ATTEMPTS
+    out = capsys.readouterr().out
+    assert "Gaia nearby stars archive query failed: timed out" in out
 
 
 def test_high_ruwe_row_with_a_strong_parallax_is_kept(archive, retry_waits):
@@ -142,7 +206,8 @@ def test_short_answer_is_retried(archive, retry_waits):
     archive.answers = [_archive_table()[:3], _archive_table()]
     archive.matching = len(_ROWS["source_id"])
     assert len(fetch_gaia(MAX_RADIUS_LY)) == len(_KEPT)
-    assert len(archive.queries) == 2
+    # The Gaia rows twice, then the nearby-stars catalogue.
+    assert len(archive.queries) == 3
     assert len(retry_waits) == 1
 
 
@@ -169,7 +234,8 @@ def test_answer_with_repeated_rows_gives_no_stars(archive, retry_waits, capsys):
 def test_archive_is_retried(archive, retry_waits):
     archive.answers = [ConnectionError("timed out"), _archive_table()]
     assert len(fetch_gaia(MAX_RADIUS_LY)) == len(_KEPT)
-    assert len(archive.queries) == 2
+    # The Gaia rows twice, then the nearby-stars catalogue.
+    assert len(archive.queries) == 3
     assert len(retry_waits) == 1
 
 

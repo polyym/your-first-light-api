@@ -1,12 +1,20 @@
 """Tests for capping the first-light requests in flight."""
 
 import asyncio
+import json
+import threading
 
+import httpx2
 import pytest
 from fastapi import HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 
 from first_light.app import app
-from first_light.constants import MAX_CONCURRENT_COMPUTATIONS
+from first_light.constants import (
+    MAX_CONCURRENT_COMPUTATIONS,
+    MAX_WAITING_COMPUTATIONS,
+)
+from first_light.web import routes
 from first_light.web.body_limit import BodySizeLimit
 from first_light.web.in_flight import InFlightLimit
 from first_light.web.routes import FIRST_LIGHT_PATHS
@@ -66,6 +74,39 @@ def test_third_request_waits_until_one_of_two_has_finished():
 
     assert while_sending == ["first", "second"]
     assert started == ["first", "second", "third"]
+
+
+def test_request_that_finds_the_queue_full_is_answered_429_at_once():
+    """One request holds the slot and MAX_WAITING_COMPUTATIONS wait."""
+
+    async def scenario() -> tuple[list[dict], list[str]]:
+        inner = SlowSender()
+        middleware = InFlightLimit(inner, paths={LIMITED}, limit=1)
+        answer: list[dict] = []
+
+        async def server_send(message: dict) -> None:
+            answer.append(message)
+
+        ahead = [
+            asyncio.create_task(middleware(scope(name), receive, send))
+            for name in ("holding", *["waiting"] * MAX_WAITING_COMPUTATIONS)
+        ]
+        await asyncio.sleep(SETTLE_SECONDS)
+        await asyncio.wait_for(
+            middleware(scope("refused"), receive, server_send), ANSWER_SECONDS
+        )
+        inner.let_go.set()
+        await asyncio.gather(*ahead)
+        return answer, inner.started
+
+    (start, body), started = asyncio.run(scenario())
+
+    assert start["status"] == 429
+    assert (b"retry-after", b"5") in start["headers"]
+    assert json.loads(body["body"]) == {
+        "detail": "Server busy. Please wait 5 seconds before trying again."
+    }
+    assert started == ["holding", *["waiting"] * MAX_WAITING_COMPUTATIONS]
 
 
 def test_slot_is_held_until_a_streamed_response_ends():
@@ -173,6 +214,40 @@ def test_slot_is_free_while_the_last_of_the_body_is_being_sent():
     assert asyncio.run(scenario()) == ["unread", "next"]
 
 
+def test_unread_responses_take_no_place_in_the_queue():
+    """As many are unread as the slot and the queue hold together."""
+    unread_responses = 1 + MAX_WAITING_COMPUTATIONS
+
+    async def scenario() -> list[str]:
+        read = asyncio.Event()
+        started: list[str] = []
+
+        async def responder(scope, receive, send) -> None:
+            started.append(scope["name"])
+            await send({"type": "http.response.start", "status": 200})
+            await send({"type": "http.response.body", "body": b"{}"})
+
+        async def unread(message: dict) -> None:
+            if message["type"] == "http.response.body":
+                await read.wait()
+
+        middleware = InFlightLimit(responder, paths={LIMITED}, limit=1)
+        requests = [
+            asyncio.create_task(middleware(scope("unread"), receive, unread))
+            for _ in range(unread_responses)
+        ]
+        requests.append(
+            asyncio.create_task(middleware(scope("next"), receive, send))
+        )
+        await asyncio.sleep(SETTLE_SECONDS)
+        while_unread = list(started)
+        read.set()
+        await asyncio.gather(*requests)
+        return while_unread
+
+    assert asyncio.run(scenario()) == ["unread"] * unread_responses + ["next"]
+
+
 def test_last_of_the_body_is_passed_on_when_the_app_then_fails():
     sent: list[dict] = []
 
@@ -195,23 +270,27 @@ def test_last_of_the_body_is_passed_on_when_the_app_then_fails():
 
 
 def test_app_that_fails_gives_its_slot_back():
+    """And its place in the queue: as many fail as the two hold together."""
+    failures = 1 + MAX_WAITING_COMPUTATIONS
+
     async def scenario() -> list[str]:
         started: list[str] = []
 
-        async def failing_once(scope, receive, send) -> None:
+        async def failing_at_first(scope, receive, send) -> None:
             started.append(scope["name"])
             if scope["name"] == "failing":
                 raise RuntimeError("before any response")
 
-        middleware = InFlightLimit(failing_once, paths={LIMITED}, limit=1)
-        with pytest.raises(RuntimeError, match="before any response"):
-            await middleware(scope("failing"), receive, send)
+        middleware = InFlightLimit(failing_at_first, paths={LIMITED}, limit=1)
+        for _ in range(failures):
+            with pytest.raises(RuntimeError, match="before any response"):
+                await middleware(scope("failing"), receive, send)
         await asyncio.wait_for(
             middleware(scope("next"), receive, send), ANSWER_SECONDS
         )
         return started
 
-    assert asyncio.run(scenario()) == ["failing", "next"]
+    assert asyncio.run(scenario()) == ["failing"] * failures + ["next"]
 
 
 def replayed(uploaded: list[dict], reads: int) -> list[dict]:
@@ -317,6 +396,34 @@ def test_a_body_still_arriving_holds_no_slot():
         inner.let_go.set()
         await normal
         stalled.cancel()
+        return started
+
+    assert asyncio.run(scenario()) == ["normal"]
+
+
+def test_a_body_still_arriving_takes_no_place_in_the_queue():
+    """As many are arriving as the slot and the queue hold together."""
+
+    async def scenario() -> list[str]:
+        inner = SlowSender()
+        middleware = InFlightLimit(inner, paths={LIMITED}, limit=1)
+        never = asyncio.Event()
+
+        async def trickle() -> dict:
+            await never.wait()
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        stalled = [
+            asyncio.create_task(middleware(scope("stalled"), trickle, send))
+            for _ in range(1 + MAX_WAITING_COMPUTATIONS)
+        ]
+        normal = asyncio.create_task(middleware(scope("normal"), receive, send))
+        await asyncio.sleep(SETTLE_SECONDS)
+        started = list(inner.started)
+        inner.let_go.set()
+        await normal
+        for request in stalled:
+            request.cancel()
         return started
 
     assert asyncio.run(scenario()) == ["normal"]
@@ -464,6 +571,32 @@ def test_refused_or_cut_short_body_is_answered_without_a_slot():
     assert asyncio.run(scenario()) == ["refused", "gone"]
 
 
+def test_refused_body_that_finds_the_queue_full_still_reaches_the_app():
+    """One request holds the slot and MAX_WAITING_COMPUTATIONS wait."""
+
+    async def too_large() -> dict:
+        raise HTTPException(status_code=413, detail="Request body too large.")
+
+    async def scenario() -> list[str]:
+        inner = SlowSender()
+        middleware = InFlightLimit(inner, paths={LIMITED}, limit=1)
+        requests = [
+            asyncio.create_task(middleware(scope(name), upload, send))
+            for name, upload in (
+                ("holding", receive),
+                *[("waiting", receive)] * MAX_WAITING_COMPUTATIONS,
+                ("too large", too_large),
+            )
+        ]
+        await asyncio.sleep(SETTLE_SECONDS)
+        started = list(inner.started)
+        inner.let_go.set()
+        await asyncio.gather(*requests)
+        return started
+
+    assert asyncio.run(scenario()) == ["holding", "too large"]
+
+
 def test_limit_holds_on_each_new_event_loop():
     """As on a test client, which starts a loop for each request."""
     middleware = InFlightLimit(SlowSender(), paths={LIMITED}, limit=1)
@@ -489,6 +622,13 @@ def test_body_limit_caps_the_body_the_in_flight_limit_buffers():
     order = [m.cls for m in app.user_middleware]
 
     assert order.index(BodySizeLimit) < order.index(InFlightLimit)
+
+
+def test_response_is_compressed_inside_the_in_flight_limit():
+    """So its request holds a slot until the compressed body is ready."""
+    order = [m.cls for m in app.user_middleware]
+
+    assert order.index(InFlightLimit) < order.index(GZipMiddleware)
 
 
 def test_app_limits_every_first_light_endpoint():
@@ -570,3 +710,65 @@ def test_callers_who_do_not_read_their_responses_hold_no_slot_in_the_app():
         return answered
 
     assert asyncio.run(scenario()) == [200]
+
+
+def test_caller_refused_as_busy_keeps_their_rate_limit_slot(monkeypatch):
+    """The app is sent one request more than it lets compute or wait."""
+    callers = [
+        f"192.0.2.{caller}"
+        for caller in range(
+            1, MAX_CONCURRENT_COMPUTATIONS + MAX_WAITING_COMPUTATIONS + 2
+        )
+    ]
+    real_compute = routes.compute_first_light
+    entered = threading.Semaphore(0)
+    release = threading.Event()
+    released_in_time = []
+
+    def held(*args):
+        entered.release()
+        released_in_time.append(release.wait(ANSWER_SECONDS))
+        return real_compute(*args)
+
+    monkeypatch.setattr(routes, "compute_first_light", held)
+
+    async def post(caller: str) -> httpx2.Response:
+        transport = httpx2.ASGITransport(app=app, client=(caller, 50_000))
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://test"
+        ) as client:
+            return await client.post(
+                LIMITED,
+                content=SMALL_REQUEST,
+                headers={"Content-Type": "application/json"},
+            )
+
+    async def scenario() -> tuple[httpx2.Response, httpx2.Response]:
+        computing = [
+            asyncio.create_task(post(caller))
+            for caller in callers[:MAX_CONCURRENT_COMPUTATIONS]
+        ]
+        try:
+            for _ in computing:
+                await asyncio.to_thread(entered.acquire, timeout=ANSWER_SECONDS)
+            # One more than may wait: the last to arrive is refused.
+            late = {
+                asyncio.create_task(post(caller)): caller
+                for caller in callers[MAX_CONCURRENT_COMPUTATIONS:]
+            }
+            (refused,), waiting = await asyncio.wait(
+                late,
+                timeout=ANSWER_SECONDS,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            release.set()
+        await asyncio.gather(*computing, *waiting)
+        return refused.result(), await post(late[refused])
+
+    refused, again = asyncio.run(scenario())
+
+    # The refusal came while every computation was still held.
+    assert all(released_in_time)
+    assert (refused.status_code, refused.headers["retry-after"]) == (429, "5")
+    assert again.status_code == 200

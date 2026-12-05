@@ -19,6 +19,7 @@ from tools.updaters.stars.merge import (
     dedup_by_name,
     merge_catalogues,
     remove_beyond,
+    remove_unconfirmed,
     share_system_distances,
 )
 from tools.updaters.stars.photometry import (
@@ -94,6 +95,11 @@ def _merge(*catalogues: list[Star]) -> list[Star]:
     print(f"  Merged to {len(stars)} unique stars")
     shared = share_system_distances(stars)
     print(f"  Gave {shared} Gliese components their system's distance")
+    unconfirmed = remove_unconfirmed(stars)
+    print(
+        f"  Removed {unconfirmed} Gliese rows of weak parallax that no "
+        f"other catalogue confirms"
+    )
     beyond = remove_beyond(stars, MAX_RADIUS_LY)
     print(f"  Removed {beyond} entries beyond {MAX_RADIUS_LY} ly")
 

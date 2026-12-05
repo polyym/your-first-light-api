@@ -31,6 +31,10 @@ def test_rate_limit_window_fits_the_client_wait_clamp() -> None:
     assert constants.RATE_LIMIT_SECONDS <= CLIENT_MAX_WAIT_SECONDS
 
 
+def test_busy_wait_fits_the_client_wait_clamp() -> None:
+    assert constants.BUSY_RETRY_SECONDS <= CLIENT_MAX_WAIT_SECONDS
+
+
 @pytest.mark.parametrize(
     "star_limit",
     [constants.STAR_LIMIT_DEFAULT, UI_STAR_LIMIT],

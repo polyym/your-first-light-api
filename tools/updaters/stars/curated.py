@@ -164,14 +164,9 @@ GLIESE_COMMON_NAMES: dict[str, str] = {
     "Gl 881": "Fomalhaut",
     "Gl 286": "Pollux",
     "Gl 541": "Arcturus",
-    "Gl 687": "GJ 687",
-    "Gl 674": "GJ 674",
     "Gl 876": "GJ 876",
     "Gl 832": "GJ 832",
-    "Gl 581": "GJ 581",
     "Gl 667 C": "GJ 667 C",
-    "Gl 251": "GJ 251",
-    "Gl 436": "GJ 436",
     "Gl 745 A": "GJ 745 A",
     "Gl 745 B": "GJ 745 B",
     "GJ 1061": "GJ 1061",
@@ -180,9 +175,13 @@ GLIESE_COMMON_NAMES: dict[str, str] = {
     "NN 3323": "GJ 3323",  # CNS3 provisional number; GJ 3323 has 2 planets
 }
 
-# The fields of each row in _OVERRIDE_ROWS and _EXTRA_ROWS, after the
-# name: distance in light-years, spectral type, V magnitude, known
-# exoplanets, RA and Dec in degrees.
+# The fields of each row in the three tables below, after the name:
+# distance in light-years, spectral type, apparent magnitude, known
+# exoplanets, RA and Dec in degrees. The magnitudes are V magnitudes,
+# except in _SUB_STELLAR_ROWS. A close pair or triple shares one
+# distance, from the system's parallax or the better-measured
+# component's: the 2007 HIPPARCOS parallaxes of Alpha Centauri A and B
+# would put them 0.23 light-years apart.
 _FIELDS = (
     "distance_ly",
     "spectral_type",
@@ -201,36 +200,36 @@ _FIELDS = (
 # can never silently overwrite a different star.
 _OVERRIDE_ROWS = (
     ("Proxima Centauri", 4.2465, "M5.5Ve", 11.13, 2, 217.4289, -62.6795),
-    ("Alpha Centauri A", 4.365, "G2V", -0.01, 0, 219.9021, -60.834),
-    ("Alpha Centauri B", 4.365, "K1V", 1.35, 0, 219.8961, -60.8375),
+    ("Alpha Centauri A", 4.3441, "G2V", -0.01, 0, 219.9021, -60.834),
+    ("Alpha Centauri B", 4.3441, "K1V", 1.35, 0, 219.8961, -60.8375),
     ("Barnard's Star", 5.9577, "M4.0V", 9.51, 4, 269.4521, 4.6934),
     ("Wolf 359", 7.8558, "M6.5Ve", 13.54, 0, 164.1205, 7.0147),
     ("Lalande 21185", 8.3044, "M2.0V", 7.52, 2, 165.8341, 35.9699),
     ("Sirius A", 8.6094, "A1V", -1.46, 0, 101.2872, -16.7161),
-    ("Ross 154", 9.6813, "M3.5Ve", 10.44, 0, 282.4557, -23.8362),
-    ("Ross 248", 10.2903, "M5.5V", 12.29, 0, 355.4793, 44.1774),
-    ("Epsilon Eridani", 10.475, "K2V", 3.73, 1, 53.2327, -9.4583),
+    ("Ross 154", 9.7063, "M3.5Ve", 10.44, 0, 282.4557, -23.8362),
+    ("Ross 248", 10.3057, "M5.5V", 12.29, 0, 355.4793, 44.1774),
+    ("Epsilon Eridani", 10.5016, "K2V", 3.73, 1, 53.2327, -9.4583),
     ("Lacaille 9352", 10.721, "M0.5V", 7.34, 4, 346.4668, -35.8531),
     ("Ross 128", 11.007, "M4.0V", 11.13, 1, 176.935, 0.8046),
     ("61 Cygni A", 11.403, "K5V", 5.21, 0, 316.7247, 38.7494),
     ("61 Cygni B", 11.403, "K7V", 6.03, 0, 316.7303, 38.742),
-    ("Procyon A", 11.402, "F5IV-V", 0.37, 0, 114.8255, 5.225),
+    ("Procyon A", 11.4618, "F5IV-V", 0.37, 0, 114.8255, 5.225),
     ("Groombridge 34 A", 11.624, "M1.5V", 8.08, 2, 4.5954, 44.023),
     ("Tau Ceti", 11.912, "G8.5V", 3.5, 3, 26.017, -15.9375),
     ("Epsilon Indi A", 11.869, "K5V", 4.69, 1, 330.8402, -56.786),
-    ("Luyten's Star", 12.366, "M3.5V", 9.87, 2, 111.8521, 5.2258),
+    ("Luyten's Star", 12.3485, "M3.5V", 9.87, 2, 111.8521, 5.2258),
     ("YZ Ceti", 12.132, "M4.5V", 12.07, 3, 18.1277, -16.999),
-    ("Kapteyn's Star", 12.777, "sdM1", 8.85, 1, 77.9191, -45.0184),
-    ("Kruger 60 A", 13.149, "M3V", 9.79, 0, 336.9982, 57.695),
-    ("Kruger 60 B", 13.149, "M4V", 11.41, 0, 336.9991, 57.6972),
-    ("70 Ophiuchi A", 16.592, "K0V", 4.03, 0, 271.3635, 2.5001),
+    ("Kapteyn's Star", 12.8308, "sdM1", 8.85, 1, 77.9191, -45.0184),
+    ("Kruger 60 A", 13.078, "M3V", 9.79, 0, 336.9982, 57.695),
+    ("Kruger 60 B", 13.078, "M4V", 11.41, 0, 336.9991, 57.6972),
+    ("70 Ophiuchi A", 16.6774, "K0V", 4.03, 0, 271.3635, 2.5001),
     ("Sigma Draconis", 18.798, "G9V", 4.67, 0, 293.09, 69.6612),
     ("Delta Pavonis", 19.893, "G8IV", 3.56, 0, 302.1817, -66.1821),
     ("Altair", 16.73, "A7V", 0.76, 0, 297.6958, 8.8683),
     ("Vega", 25.04, "A0V", 0.03, 0, 279.2347, 38.7837),
     ("Fomalhaut", 25.13, "A3V", 1.16, 0, 344.4127, -29.6222),
-    ("Pollux", 33.72, "K0IIIb", 1.14, 1, 116.329, 28.0262),
-    ("Arcturus", 36.66, "K1.5III", -0.05, 0, 213.9153, 19.1824),
+    ("Pollux", 33.7845, "K0IIIb", 1.14, 1, 116.329, 28.0262),
+    ("Arcturus", 36.7169, "K1.5III", -0.05, 0, 213.9153, 19.1824),
 )
 
 # Stars the catalogue queries miss or do not resolve, and sub-stellar
@@ -239,9 +238,11 @@ _OVERRIDE_ROWS = (
 # the same name, and merge.dedup_by_coordinates removes catalogue
 # entries at its position, so a wrong coordinate here leaves the star
 # listed twice: once curated and once under its Gaia or Gliese
-# designation.
-_EXTRA_ROWS = (
-    # Brown dwarfs and other sub-stellar objects.
+# designation. Brown dwarfs and other sub-stellar objects come first.
+# Their entries carry no magnitude band: SIMBAD gives a V magnitude
+# for LP 944-20 alone, and the 25.0 of WISE 0855-0714 is its J
+# magnitude.
+_SUB_STELLAR_ROWS = (
     ("Luhman 16A", 6.5, "L7.5", 23.25, 0, 162.329, -53.3196),
     ("Luhman 16B", 6.5, "T0.5", 24.07, 0, 162.3292, -53.3199),
     ("WISE 0855-0714", 7.43, "Y4", 25.0, 0, 133.8189, -7.247),
@@ -251,28 +252,44 @@ _EXTRA_ROWS = (
     ("LP 944-20", 20.961, "M9.0V", 18.5, 0, 54.8969, -35.4288),
     ("WISE 1541-2250", 19.54, "Y0.5", 24.5, 0, 235.4679, -22.8402),
     ("2MASS J0415-0935", 18.65, "T8", 22.0, 0, 63.8314, -9.5852),
-    # Stars missing from, or unresolved in, the catalogue queries.
+)
+# Stars missing from, or unresolved in, the catalogue queries. Their
+# entries carry band V.
+_EXTRA_STAR_ROWS = (
     ("Luyten 726-8A (BL Ceti)", 8.728, "M5.5Ve", 12.54, 0, 24.7557, -17.9507),
     ("Luyten 726-8B (UV Ceti)", 8.728, "M6.0Ve", 12.95, 0, 24.7568, -17.9503),
+    # Gaia DR3's parallax of Sirius B, from a fit with a RUWE of 2.4,
+    # would put it 0.1 light-years beyond Sirius A.
     ("Sirius B", 8.6094, "DA2", 8.44, 0, 101.2888, -16.7169),
-    ("EZ Aquarii A", 11.266, "M5.0V", 13.33, 0, 339.6399, -15.2999),
-    ("EZ Aquarii B", 11.266, "M5.5V", 13.27, 0, 339.6399, -15.2999),
-    ("EZ Aquarii C", 11.266, "M6.5V", 14.03, 0, 339.6399, -15.2999),
-    ("Struve 2398 A", 11.525, "M3.0V", 8.94, 1, 280.6946, 59.6304),
-    ("Struve 2398 B", 11.525, "M3.5V", 9.7, 1, 280.6954, 59.6269),
+    ("EZ Aquarii A", 11.1089, "M5.0V", 13.33, 0, 339.6399, -15.2999),
+    ("EZ Aquarii B", 11.1089, "M5.5V", 13.27, 0, 339.6399, -15.2999),
+    ("EZ Aquarii C", 11.1089, "M6.5V", 14.03, 0, 339.6399, -15.2999),
+    ("Struve 2398 A", 11.4908, "M3.0V", 8.94, 1, 280.6946, 59.6304),
+    ("Struve 2398 B", 11.4908, "M3.5V", 9.7, 1, 280.6954, 59.6269),
     ("Groombridge 34 B", 11.624, "M3.5V", 11.06, 0, 4.6076, 44.0272),
     ("GJ 1061", 11.991, "M5.5V", 13.09, 3, 53.9987, -44.5127),
-    ("DX Cancri", 11.826, "M6.5Ve", 14.78, 0, 127.4556, 26.776),
+    ("DX Cancri", 11.6797, "M6.5Ve", 14.78, 0, 127.4556, 26.776),
     # "SO 0253+1652" is this star's discovery designation, not a second
     # star, so it must not get an entry of its own.
     ("Teegarden's Star", 12.497, "M7.0V", 15.4, 3, 43.2537, 16.8813),
     ("SCR 1845-6357 A", 13.064, "M8.5V", 17.39, 0, 281.2719, -63.9632),
-    ("DENIS J1048-3956", 13.17, "M8.5V", 17.39, 0, 162.0607, -39.9352),
+    ("DENIS J1048-3956", 13.1932, "M8.5V", 17.39, 0, 162.0607, -39.9352),
     ("SCR J1546-5534", 27.386, "M7.5V", 17.3, 0, 236.6737, -55.5799),
     ("GJ 876", 15.238, "M4.0V", 10.17, 4, 343.3197, -14.2637),
-    ("GJ 832", 16.085, "M1.5V", 8.66, 1, 323.3916, -49.009),
+    ("GJ 832", 16.2005, "M1.5V", 8.66, 1, 323.3916, -49.009),
+    # Neither HIPPARCOS reduction solved this bright pair, and Gaia DR3
+    # gives it positions only. The distance is from the Gaia DR2
+    # parallax of B; the Gliese catalogue's would put it at 34.
+    ("Xi Ursae Majoris A", 28.489, "F8.5:V", 4.25, 0, 169.5454, 31.5292),
+    ("Xi Ursae Majoris B", 28.489, "G2V", 4.77, 0, 169.5452, 31.5291),
+    # HIPPARCOS has neither of these two close systems, and Gaia DR3
+    # gives them positions only. The distances are from the parallaxes
+    # of Henry et al. (2018); the Gliese catalogue's estimates would
+    # put them at 14.6 and 20.1.
+    ("NN 3522", 22.192, "M3.5V", 10.98, 0, 134.7347, 8.4739),
+    ("NN 3454", 27.737, "M4.5V", 13.24, 0, 114.1047, 7.0786),
     ("TRAPPIST-1", 40.66, "M8V", 18.8, 7, 346.6224, -5.0414),
-    ("LP 890-9", 104.9, "M6V", 18.12, 2, 64.1298, -28.3147),
+    ("LP 890-9", 105.4409, "M6V", 18.12, 2, 64.1298, -28.3147),
 )
 
 
@@ -284,7 +301,10 @@ KNOWN_STAR_OVERRIDES: dict[str, dict[str, Any]] = {
     name: _fields(values) for name, *values in _OVERRIDE_ROWS
 }
 EXTRA_STARS: list[dict[str, Any]] = [
-    {"name": name, **_fields(values)} for name, *values in _EXTRA_ROWS
+    {"name": name, **_fields(values)} for name, *values in _SUB_STELLAR_ROWS
+] + [
+    {"name": name, **_fields(values), "magnitude_band": "V"}
+    for name, *values in _EXTRA_STAR_ROWS
 ]
 
 # Host names the NASA Exoplanet Archive uses for stars that this
@@ -312,7 +332,6 @@ EXOPLANET_NAME_ALIASES: dict[str, list[str]] = {
     "GJ 832": ["GJ 832", "Gl 832"],
     "GJ 1061": ["GJ 1061"],
     "GJ 667 C": ["GJ 667 C"],
-    "GJ 581": ["GJ 581", "Gl 581"],
     "Pollux": ["Pollux"],
     "70 Ophiuchi A": ["70 Oph", "GJ 702"],
     "Struve 2398 A": ["Gl 725 A", "GJ 725 A"],

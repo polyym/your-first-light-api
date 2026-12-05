@@ -186,7 +186,7 @@ def validate(solar: list[date], lunar: list[date]) -> list[str]:
             if gap < MIN_SAME_KIND_GAP_DAYS:
                 errors.append(
                     f"{label} eclipses {earlier} and {later} are only "
-                    f"{gap} days apart (minimum ~29.5)"
+                    f"{gap} days apart (minimum {MIN_SAME_KIND_GAP_DAYS})"
                 )
 
     per_year = [

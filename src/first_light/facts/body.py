@@ -16,7 +16,7 @@ BLINKS_PER_WAKING_MIN = 17
 WAKING_FRACTION = 2 / 3  # About 16 hours a day
 # The mean photon energy of blackbody radiation at body temperature,
 # 2.701 k T. Dividing by it counts the photons emitted; the energy at
-# the Wien peak would undercount them by a factor of about 1.7.
+# the Wien peak, 4.965 k T, would undercount them by a factor of 1.84.
 MEAN_IR_PHOTON_ENERGY_J = 2.701 * BOLTZMANN_J_K * BODY_TEMP_K
 
 

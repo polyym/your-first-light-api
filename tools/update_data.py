@@ -22,7 +22,9 @@ nothing is ever installed implicitly.
 
 Exits with status 0 on success, whether or not data changed, and 1 when
 dependencies are missing, data/manifest.json cannot be read as a
-manifest or an updater fails.
+manifest or an updater fails. After a failure the manifest is as it
+was, and the run names any data file it changed: data/ must be restored
+before the next run, which would take that file as unchanged.
 """
 
 import hashlib
@@ -72,7 +74,8 @@ _UPDATERS = [
 _SOURCES = {
     "stars.json": (
         "HIPPARCOS (ESA), Gliese Catalogue of Nearby Stars, "
-        "Gaia DR3 (ESA), NASA Exoplanet Archive"
+        "Gaia DR3 and Gaia Catalogue of Nearby Stars (ESA), "
+        "NASA Exoplanet Archive"
     ),
     "eclipses.json": (
         "NASA Five Millennium Catalog of Eclipses (eclipse.gsfc.nasa.gov)"
@@ -439,8 +442,11 @@ def main() -> None:
     if len(sys.argv) > 1:
         filter_name = sys.argv[1].lower()
         valid = {u.name for u in _UPDATERS}
-        if filter_name not in valid:
-            print(f"Unknown updater: {filter_name!r}")
+        if len(sys.argv) > 2 or filter_name not in valid:
+            if len(sys.argv) > 2:
+                print("Too many arguments: name one updater, or none.")
+            else:
+                print(f"Unknown updater: {filter_name!r}")
             print(f"Available: {', '.join(sorted(valid))}")
             sys.exit(1)
         to_run = [u for u in _UPDATERS if u.name == filter_name]
@@ -469,10 +475,7 @@ def main() -> None:
         data_path = _DATA_DIR / updater.data_file
         digest_before = _file_digest(data_path)
         results[updater.name] = _run_updater(updater)
-        if results[updater.name]:
-            changed[updater.data_file] = digest_before != _file_digest(
-                data_path
-            )
+        changed[updater.data_file] = digest_before != _file_digest(data_path)
 
     print(f"\n{'=' * 60}")
     print("  Summary")
@@ -480,8 +483,14 @@ def main() -> None:
     for name, ok in results.items():
         print(f"  {name:12s} {'OK' if ok else 'FAILED'}")
 
+    updated = sorted(f for f, did in changed.items() if did)
     if not all(results.values()):
         print("\nSome updaters failed. Check output above.")
+        if updated:
+            print(f"This run changed: {', '.join(updated)}")
+            print("Restore data/ before running again: the next run would")
+            print("find nothing new there and keep the old dates in")
+            print("data/manifest.json.")
         sys.exit(1)
 
     update_manifest(changed)
@@ -490,7 +499,6 @@ def main() -> None:
     print(f"\n{summary}")
     _write_summary(summary)
 
-    updated = sorted(f for f, did in changed.items() if did)
     if updated:
         print(f"\nData changed: {', '.join(updated)}")
         print("Review the diff under data/ and commit it")

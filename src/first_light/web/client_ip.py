@@ -3,8 +3,7 @@
 Two environment variables adapt this to a deployment:
 
 - ``CLIENT_IP_HEADER`` names a header that the platform's edge sets to
-  the verified caller address. On Render it defaults to
-  ``True-Client-IP``.
+  the caller's address. On Render it defaults to ``True-Client-IP``.
 - ``TRUSTED_PROXY_HOPS`` is the number of reverse proxies in front of
   the app, for a conventional proxy chain with no such header.
 
@@ -13,6 +12,7 @@ exposed directly, forwarding headers are whatever the caller wants them
 to be.
 """
 
+import ipaddress
 import os
 
 from fastapi import Request
@@ -46,14 +46,17 @@ def client_ip(request: Request) -> str:
     """Gives the caller's address, or ``"unknown"`` when there is none.
 
     A platform header wins over the hop count, because a platform's own
-    chain can hold a varying number of proxies, as Render's does.
+    chain can hold a varying number of proxies, as Render's does. It
+    counts only when it holds one address and nothing else; a request
+    with any other value is treated as one without the header.
     """
     if CLIENT_IP_HEADER:
-        # The header holds one address; the split is defensive.
-        value = request.headers.get(CLIENT_IP_HEADER, "")
-        address = value.split(",")[0].strip()
-        if address:
-            return address
+        # Header lines together form one list, and a list is not one
+        # address. Taken as it came, any text would be a caller of its
+        # own on the rate limit.
+        value = ",".join(request.headers.getlist(CLIENT_IP_HEADER)).strip()
+        if _is_address(value):
+            return value
     if TRUSTED_PROXY_HOPS > 0:
         # A proxy may add its own header line rather than extend the
         # first; the lines together form one list.
@@ -72,3 +75,15 @@ def client_ip(request: Request) -> str:
     if request.client:
         return request.client.host
     return "unknown"
+
+
+def _is_address(text: str) -> bool:
+    # ipaddress takes nearly any text, of any length, after "%" as the
+    # zone of an IPv6 address.
+    if "%" in text:
+        return False
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    return True

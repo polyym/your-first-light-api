@@ -6,9 +6,9 @@
       "updated": "2026-04-11"
     },
     "stars.json": {
-      "source": "HIPPARCOS (ESA), Gliese Catalogue of Nearby Stars, Gaia DR3 (ESA), NASA Exoplanet Archive",
-      "entries": 42426,
-      "updated": "2026-11-22"
+      "source": "HIPPARCOS (ESA), Gliese Catalogue of Nearby Stars, Gaia DR3 and Gaia Catalogue of Nearby Stars (ESA), NASA Exoplanet Archive",
+      "entries": 38436,
+      "updated": "2026-12-04"
     }
   }
 }

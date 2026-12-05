@@ -63,7 +63,8 @@ def _written_fields(s: Star) -> Star:
         "known_exoplanets": s["known_exoplanets"],
         "ra_deg": s.get("ra_deg"),
         "dec_deg": s.get("dec_deg"),
-        # The catalogue the distance came from.
+        # The catalogue the distance came from. An overridden star
+        # keeps the catalogue of the distance its override replaced.
         "source": (
             s.get("_dist_source")
             or s.get("_source")

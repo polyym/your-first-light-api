@@ -3,14 +3,16 @@
 # comes on its own, to be read before merging, as does a release whose
 # version moves only past its third part, such as the weekly
 # astropy-iers-data. The cooldown holds a new release back for a week,
-# since a broken or malicious one is usually withdrawn within days.
+# since a broken or malicious one is usually withdrawn within days. It
+# does not hold back the uv image: the registry gives Dependabot no
+# publication date.
 version: 2
 updates:
   - package-ecosystem: uv
     directory: /
     # uv.lock pins every package, and Dependabot otherwise updates only
     # those named in pyproject.toml. This brings in the rest, among them
-    # anyio and the leap-second table astropy reads with downloads off.
+    # anyio and astropy-iers-data.
     allow:
       - dependency-type: all
     schedule:
@@ -21,7 +23,8 @@ updates:
       # rest and are read before merging. opentelemetry-api is with them
       # because FastAPI asks it on every request whether telemetry is
       # set up. A package joins the first group that matches it, so this
-      # one comes first.
+      # one comes first. Dependabot has all the same put web packages in
+      # the other group's pull request, so read each one's table.
       web:
         patterns:
           - fastapi
